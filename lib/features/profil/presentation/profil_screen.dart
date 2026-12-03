@@ -2,10 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../app/navigation/navigation_policy.dart';
 import '../../../app/theme_controller.dart';
+import '../../../core/api_config.dart';
+import '../../../core/storage/session_store.dart' show AuthSession;
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/pkg_logo.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../server_features/data/server_features_models.dart';
+import '../../server_features/presentation/server_feature_detail_screen.dart';
 
 /// Profil akun: identitas dari `GET /api/v1/me` (disimpan di [AuthSession])
 /// plus daftar izin yang dimiliki akun.
@@ -16,6 +21,10 @@ class ProfilScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authControllerProvider);
     final session = auth.session;
+    final webOrigin = Uri.tryParse(ApiConfig.baseUrl);
+    final showAdminWebPanels = NavigationPolicy(auth).isAdmin &&
+        webOrigin != null && webOrigin.scheme == 'https' &&
+        webOrigin.host.isNotEmpty && webOrigin.userInfo.isEmpty;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Profil saya')),
@@ -105,6 +114,7 @@ class ProfilScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 16),
+                if (showAdminWebPanels) const _AdminWebPanels(),
                 FadeSlideIn(
                   index: 3,
                   child: Card(
@@ -144,6 +154,13 @@ class ProfilScreen extends ConsumerWidget {
                         ),
                         const Divider(height: 1),
                         ListTile(
+                          leading: const Icon(Icons.integration_instructions_outlined),
+                          title: const Text('Fitur server'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => context.push('/fitur-server'),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
                           leading: const Icon(Icons.logout),
                           title: const Text('Keluar dari akun'),
                           onTap: () async {
@@ -167,6 +184,34 @@ class ProfilScreen extends ConsumerWidget {
     String p(int v) => v.toString().padLeft(2, '0');
     return '${l.year}-${p(l.month)}-${p(l.day)} ${p(l.hour)}:${p(l.minute)}';
   }
+}
+
+class _AdminWebPanels extends StatelessWidget {
+  const _AdminWebPanels();
+
+  static const _panels = [
+    (label: 'Target materi', path: '/materi-targets'),
+    (label: 'Daftar laporan penyaksian', path: '/laporan-penyaksian'),
+    (label: 'Daftar ulang generus', path: '/daftar-ulang-generus'),
+  ];
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('Panel web admin', style: Theme.of(context).textTheme.titleMedium),
+      for (final panel in _panels)
+        ServerFeatureActionTile(
+          aksi: ServerFeatureAction(
+            label: panel.label,
+            tipe: ServerFeatureActionType.web,
+            target: panel.path,
+            butuhSesiWeb: true,
+          ),
+        ),
+      const SizedBox(height: 16),
+    ],
+  );
 }
 
 class _InfoCard extends StatelessWidget {

@@ -5,6 +5,7 @@ import '../../../app/providers.dart';
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
+import '../application/presensi_access.dart';
 import '../data/presensi_repository.dart';
 import 'presensi_screen.dart';
 
@@ -85,16 +86,15 @@ class PresensiStatistikScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authControllerProvider);
-    final range = ref.watch(statistikRangeProvider);
-    final async = ref.watch(presensiStatistikProvider);
-
-    if (!auth.can('view_attendance')) {
+    if (!auth.canReadAttendance) {
       return Scaffold(
         appBar: AppBar(title: const Text('Statistik presensi')),
         body: const NoPermissionPanel(permission: 'view_attendance'),
       );
     }
 
+    final range = ref.watch(statistikRangeProvider);
+    final async = ref.watch(presensiStatistikProvider);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Statistik presensi'),

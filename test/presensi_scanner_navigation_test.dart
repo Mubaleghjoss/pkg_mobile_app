@@ -1,50 +1,64 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pkgenerus_app/app/navigation/navigation_policy.dart';
 import 'package:pkgenerus_app/app/router.dart';
 import 'package:pkgenerus_app/core/storage/session_store.dart';
+import 'package:pkgenerus_app/features/auth/application/auth_controller.dart';
+import 'package:pkgenerus_app/features/presensi/application/presensi_access.dart';
 
 void main() {
-  test('rute Presensi dari menu Lainnya tetap menyediakan scanner QR', () {
+  test('rute Presensi tetap menyediakan scanner QR', () {
     expect(HomeShell.fabActionPathForLocation('/presensi'), '/scan-qr');
-  });
-
-  test('rute lain tidak mewarisi FAB scanner Presensi', () {
     expect(HomeShell.fabActionPathForLocation('/'), isNull);
     expect(HomeShell.fabActionPathForLocation('/kelas'), isNull);
     expect(HomeShell.fabActionPathForLocation('/karakter'), isNull);
   });
 
-  test('Kalender tersedia dari menu Lainnya untuk semua aktor', () {
-    for (final actor in AuthActor.values) {
-      final session = _session(actor);
-      expect(
-        HomeShell.extrasFor(session).map((item) => item.path),
-        contains('/kalender'),
-        reason: 'Kalender harus tersedia untuk ${actor.name}',
-      );
+  test('staff dengan salah satu izin baca/tulis dapat membuka daftar', () {
+    for (final permission in ['view_attendance', 'manage_attendance', '*']) {
+      final policy = _policy(permissions: [permission]);
+      expect(policy.redirectAuthenticated('/presensi'), isNull);
+      expect(policy.redirectAuthenticated('/presensi/statistik'), isNull);
+      expect(policy.redirectAuthenticated('/presensi/baru'), '/presensi');
     }
   });
 
-  test('scanner tracer hanya tersedia bagi staff dan siswa', () {
-    expect(HomeShell.canScanQuranBarcode(AuthActor.staff), isTrue);
-    expect(HomeShell.canScanQuranBarcode(AuthActor.siswa), isTrue);
-    expect(HomeShell.canScanQuranBarcode(AuthActor.ortu), isFalse);
+  test('capability manual tanpa izin baca membuka form, bukan statistik', () {
+    for (final capability in [manualAttendanceBinaan, manualAttendanceAllStudents]) {
+      final policy = _policy(permissions: [capability]);
+      expect(policy.redirectAuthenticated('/presensi'), isNull);
+      expect(policy.redirectAuthenticated('/presensi/baru'), isNull);
+      expect(policy.redirectAuthenticated('/presensi/statistik'), '/presensi');
+    }
+    final noPermission = _policy();
+    expect(noPermission.destinations.map((tab) => tab.path), ['/', '/verifikasi']);
+    expect(noPermission.redirectAuthenticated('/presensi'), '/');
+    expect(noPermission.redirectAuthenticated('/presensi/baru'), '/');
+  });
 
-    expect(
-      HomeShell.extrasFor(_session(AuthActor.staff)).map((item) => item.path),
-      contains('/quran/tracer'),
-    );
-    expect(
-      HomeShell.extrasFor(_session(AuthActor.ortu)).map((item) => item.path),
-      isNot(contains('/quran/tracer')),
-    );
+  test('Binaan menerima izin lihat atau kelola siswa, bukan izin kelas', () {
+    for (final permission in ['view_students', 'manage_students']) {
+      expect(_policy(permissions: [permission]).redirectAuthenticated('/kelas'), isNull);
+    }
+    expect(_policy(permissions: ['view_classes']).redirectAuthenticated('/kelas'), '/');
+  });
+
+  test('scanner QR publik dan tracer tidak tersedia bagi ortu', () {
+    for (final actor in AuthActor.values) {
+      final policy = _policy(actor: actor);
+      expect(policy.redirectAuthenticated('/scan-qr'), isNull);
+      expect(HomeShell.canScanQuranBarcode(actor), actor != AuthActor.ortu);
+      expect(policy.redirectAuthenticated('/quran/tracer'), actor == AuthActor.ortu ? '/monitoring' : null);
+    }
   });
 }
 
-AuthSession _session(AuthActor actor) => AuthSession(
-      token: 'test',
-      expiresAt: null,
-      username: 'tester',
-      role: actor.name,
-      permissions: const [],
-      actor: actor,
-    );
+NavigationPolicy _policy({
+  AuthActor actor = AuthActor.staff,
+  List<String> permissions = const [],
+}) => NavigationPolicy(AuthState(
+  status: AuthStatus.authenticated,
+  session: AuthSession(
+    token: 'test', expiresAt: null, username: 'tester',
+    role: 'teacher', permissions: permissions, actor: actor,
+  ),
+));

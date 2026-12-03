@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../app/navigation/navigation_hubs.dart';
 import '../../../app/providers.dart';
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/state_widgets.dart';
@@ -63,6 +64,15 @@ class OrtuMonitoringScreen extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
           children: [
             FadeSlideIn(child: _kartuAnak(context, r.siswa)),
+            const SizedBox(height: 12),
+            const Card(
+              child: Column(
+                children: [
+                  NavigationLink(path: '/belajar', label: 'Belajar', icon: Icons.auto_stories_outlined, subtitle: 'Materi dan 29 karakter'),
+                  NavigationLink(path: '/kalender', label: 'Agenda anak', icon: Icons.calendar_month_outlined),
+                ],
+              ),
+            ),
             const SizedBox(height: 12),
             FadeSlideIn(index: 1, child: _bagianTugas(context, r.tugas)),
             const SizedBox(height: 12),
@@ -130,6 +140,9 @@ class OrtuMonitoringScreen extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _judul(context, 'Tugas PKG', Icons.checklist_outlined),
+            const NavigationLink(path: '/tugas', label: 'Tugas anak', icon: Icons.checklist_outlined),
+            const NavigationLink(path: '/tugas/riwayat', label: 'Riwayat tugas', icon: Icons.history_outlined),
+            const NavigationLink(path: '/pencapaian', label: 'Pencapaian anak', icon: Icons.emoji_events_outlined),
             const SizedBox(height: 12),
             AnimatedBar(value: t.persentase / 100),
             const SizedBox(height: 8),
@@ -163,6 +176,7 @@ class OrtuMonitoringScreen extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _judul(context, 'Bacaan Al-Quran', Icons.menu_book_outlined),
+            const NavigationLink(path: '/quran', label: 'Bacaan Quran anak', icon: Icons.menu_book_outlined),
             const SizedBox(height: 12),
             Row(
               children: [

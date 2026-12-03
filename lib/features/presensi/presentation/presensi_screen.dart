@@ -7,6 +7,7 @@ import '../../../core/network/paginated.dart';
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
+import '../application/presensi_access.dart';
 import '../data/presensi_repository.dart';
 
 /// State daftar presensi: paginasi + filter tanggal/status/verifikasi.
@@ -62,6 +63,8 @@ class PresensiListState {
 }
 
 class PresensiListController extends Notifier<PresensiListState> {
+  int _requestGeneration = 0;
+
   @override
   PresensiListState build() {
     Future.microtask(refresh);
@@ -69,13 +72,16 @@ class PresensiListController extends Notifier<PresensiListState> {
   }
 
   Future<void> refresh() async {
-    state = state.copyWith(loading: true, clearError: true);
+    if (!ref.mounted) return;
+    final generation = ++_requestGeneration;
+    state = state.copyWith(loading: true, loadingMore: false, clearError: true);
     final result = await ref.read(presensiRepositoryProvider).list(
           page: 1,
           tanggal: state.tanggal,
           status: state.status,
           verified: state.verified,
         );
+    if (!ref.mounted || generation != _requestGeneration) return;
     if (!result.ok || result.data == null) {
       state = state.copyWith(loading: false, error: result.error);
       return;
@@ -109,6 +115,7 @@ class PresensiListController extends Notifier<PresensiListState> {
 
   Future<void> loadMore() async {
     if (state.loadingMore || state.loading || !state.hasMore) return;
+    final generation = _requestGeneration;
     state = state.copyWith(loadingMore: true);
     final result = await ref.read(presensiRepositoryProvider).list(
           page: state.meta.currentPage + 1,
@@ -116,6 +123,7 @@ class PresensiListController extends Notifier<PresensiListState> {
           status: state.status,
           verified: state.verified,
         );
+    if (!ref.mounted || generation != _requestGeneration) return;
     if (!result.ok || result.data == null) {
       state = state.copyWith(loadingMore: false, error: result.error);
       return;
@@ -163,6 +171,7 @@ class PresensiScreen extends ConsumerStatefulWidget {
 
 class _PresensiScreenState extends ConsumerState<PresensiScreen> {
   final _scrollCtrl = ScrollController();
+  bool _openingManual = false;
 
   @override
   void initState() {
@@ -184,13 +193,62 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
-    if (!auth.can('view_attendance')) {
-      return const NoPermissionPanel(permission: 'view_attendance');
-    }
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (auth.canCreateManualAttendance)
+                  FilledButton.tonalIcon(
+                    onPressed: _openingManual ? null : _openManual,
+                    icon: const Icon(Icons.edit_calendar_outlined),
+                    label: const Text('Catat Presensi'),
+                  ),
+                if (auth.canReadAttendance)
+                  OutlinedButton.icon(
+                    onPressed: () => context.push('/presensi/statistik'),
+                    icon: const Icon(Icons.insights_outlined),
+                    label: const Text('Statistik'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () => context.push('/presensi-wajah'),
+                  icon: const Icon(Icons.face_retouching_natural_outlined),
+                  label: const Text('Presensi Wajah'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (auth.canReadAttendance)
+          Expanded(child: _buildList(canManage: auth.canEditAttendance))
+        else
+          const Expanded(child: NoPermissionPanel(permission: 'view_attendance')),
+      ],
+    );
+  }
 
+  Future<void> _openManual() async {
+    if (_openingManual || !ref.read(authControllerProvider).canCreateManualAttendance) return;
+    setState(() => _openingManual = true);
+    try {
+      final saved = await context.push<bool>('/presensi/baru');
+      if (!mounted || saved != true) return;
+      if (ref.read(authControllerProvider).canReadAttendance) {
+        await ref.read(presensiListControllerProvider.notifier).refresh();
+      }
+    } finally {
+      if (mounted) setState(() => _openingManual = false);
+    }
+  }
+
+  Widget _buildList({required bool canManage}) {
     final state = ref.watch(presensiListControllerProvider);
     final notifier = ref.read(presensiListControllerProvider.notifier);
-    final canManage = auth.can('manage_attendance');
 
     return Column(
       children: [
@@ -210,12 +268,7 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                tooltip: 'Statistik',
-                onPressed: () => context.push('/presensi/statistik'),
-                icon: const Icon(Icons.insights_outlined),
-              ),
+
             ],
           ),
         ),

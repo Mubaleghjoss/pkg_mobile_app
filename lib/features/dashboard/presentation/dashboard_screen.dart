@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/navigation/navigation_hubs.dart';
+import '../../../app/navigation/navigation_policy.dart';
 import '../../../app/providers.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
@@ -30,7 +32,9 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final stats = ref.watch(dashboardStatsProvider);
     final activities = ref.watch(recentActivitiesProvider);
-    final session = ref.watch(authControllerProvider).session;
+    final auth = ref.watch(authControllerProvider);
+    final session = auth.session;
+    final navigation = NavigationPolicy(auth);
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -100,6 +104,20 @@ class DashboardScreen extends ConsumerWidget {
                   icon: Icons.schedule_outlined,
                   color: Colors.orange,
                 ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text('Pembinaan', style: Theme.of(context).textTheme.titleMedium),
+          Card(
+            child: Column(
+              children: [
+                if (!navigation.canOpenAttendance)
+                  const NavigationLink(path: '/scan-qr', label: 'Scan QR presensi', icon: Icons.qr_code_scanner_outlined),
+                const NavigationLink(path: '/belajar', label: 'Belajar & agenda', icon: Icons.auto_stories_outlined),
+                const NavigationLink(path: '/quran/tracer', label: 'Tracer Quran', icon: Icons.qr_code_scanner_outlined),
+                if (navigation.isAdmin && navigation.canOpenBinaan)
+                  const NavigationLink(path: '/kelas', label: 'Binaan & Kelas', icon: Icons.class_outlined),
               ],
             ),
           ),

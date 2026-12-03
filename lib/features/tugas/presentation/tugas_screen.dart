@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../app/navigation/navigation_hubs.dart';
 import '../../../app/providers.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../shared/widgets/animations.dart';
@@ -225,6 +226,23 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
               // Kartu streak: pelengkap motivasi, sembunyi sendiri bila data
               // gamifikasi belum tersedia.
               StreakCard(judul: isOrtu ? 'Streak anak' : 'Streak harian'),
+              if (!isOrtu)
+                const Card(
+                  child: Column(
+                    children: [
+                      NavigationLink(
+                        path: '/tugas/riwayat',
+                        label: 'Riwayat tugas',
+                        icon: Icons.history_outlined,
+                      ),
+                      NavigationLink(
+                        path: '/pencapaian',
+                        label: 'Pencapaian',
+                        icon: Icons.emoji_events_outlined,
+                      ),
+                    ],
+                  ),
+                ),
               if (!isOrtu)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),

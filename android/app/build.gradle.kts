@@ -70,19 +70,24 @@ android {
 
     buildTypes {
         release {
-            // APK rilis WAJIB ditandatangani keystore sendiri. Tanpa
-            // key.properties build release gagal cepat, bukan diam-diam
-            // memakai kunci debug (APK debug tidak boleh dibagikan ke publik).
-            signingConfig = if (keystoreProperties.isNotEmpty()) {
-                signingConfigs.getByName("release")
-            } else {
-                throw GradleException(
-                    "android/key.properties tidak ditemukan. " +
-                        "Build release butuh keystore rilis; lihat docs/mobile-release.md."
-                )
-            }
+            // Jangan pernah memakai kunci debug untuk varian release.
+            signingConfig = signingConfigs.getByName("release")
         }
     }
+}
+
+// Validasi hanya pada graph build release, bukan saat konfigurasi debug.
+val hasReleaseSigning = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { !keystoreProperties.getProperty(it).isNullOrBlank() }
+val requireReleaseSigning by tasks.registering {
+    doLast {
+        check(hasReleaseSigning) {
+            "Build release membutuhkan konfigurasi signing lengkap di android/key.properties."
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(requireReleaseSigning)
 }
 
 kotlin {

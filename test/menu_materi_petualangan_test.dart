@@ -1,71 +1,84 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pkgenerus_app/app/router.dart';
+import 'package:pkgenerus_app/app/navigation/navigation_hubs.dart';
+import 'package:pkgenerus_app/app/navigation/navigation_policy.dart';
 import 'package:pkgenerus_app/core/api_config.dart';
 import 'package:pkgenerus_app/core/storage/session_store.dart';
+import 'package:pkgenerus_app/features/auth/application/auth_controller.dart';
 
-/// Menu yang wajib terlihat langsung (bukan terkubur di panel "Lainnya") dan
-/// jalur Game Petualangan yang hanya punya halaman web di server.
 void main() {
-  test('Materi jadi tab utama untuk siswa, ortu, dan staff', () {
-    for (final actor in AuthActor.values) {
-      expect(
-        HomeShell.tabsFor(_session(actor)).map((t) => t.path),
-        contains('/materi'),
-        reason: 'Materi harus jadi tab utama untuk ${actor.name}',
-      );
+  test('tujuan utama Admin, Pamong, Siswa dan Ortu sesuai urutan', () {
+    expect(_paths(_auth(role: 'admin')), ['/', '/presensi', '/tugas', '/siswa']);
+    expect(_paths(_auth(role: 'teacher', permissions: ['view_attendance', 'view_students'])), ['/', '/presensi', '/verifikasi', '/kelas']);
+    expect(_paths(_auth(actor: AuthActor.siswa)), ['/tugas', '/belajar', '/quran']);
+    expect(_paths(_auth(actor: AuthActor.ortu)), ['/monitoring']);
+  });
+
+  test('hanya raw role admin dari aktor staff dapat membuka Master Tugas', () {
+    for (final (role, expected) in <(String?, StaffRole)>[
+      ('admin', StaffRole.admin),
+      ('teacher', StaffRole.pamong),
+      ('pkg_manager', StaffRole.pkgManager),
+      ('guru', StaffRole.guru),
+      (null, StaffRole.other),
+    ]) {
+      final auth = _auth(role: role, permissions: ['*']);
+      final policy = NavigationPolicy(auth);
+      expect(StaffRole.of(auth.session), expected);
+      expect(policy.redirectAuthenticated('/tugas/master'), role == 'admin' ? isNull : '/');
+      expect(policy.redirectAuthenticated('/tugas'), role == 'admin' ? null : '/verifikasi');
+    }
+    for (final actor in [AuthActor.siswa, AuthActor.ortu]) {
+      final policy = NavigationPolicy(_auth(actor: actor, role: 'admin'));
+      expect(policy.isAdmin, isFalse);
+      expect(policy.redirectAuthenticated('/tugas/master'), policy.home);
+      expect(policy.redirectAuthenticated('/verifikasi'), policy.home);
     }
   });
 
-  test('Materi tidak lagi digandakan di panel Lainnya', () {
-    for (final actor in AuthActor.values) {
-      expect(
-        HomeShell.extrasFor(_session(actor)).map((e) => e.path),
-        isNot(contains('/materi')),
-        reason: 'Materi sudah jadi tab, tidak perlu diulang untuk '
-            '${actor.name}',
-      );
-    }
+  testWidgets('hub Tugas admin hanya memuat verifikasi dan master', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: AdminTasksHub())));
+    final links = tester.widgetList<NavigationLink>(find.byType(NavigationLink));
+    expect(links.map((link) => link.label), ['Perlu Verifikasi', 'Master Tugas']);
+    expect(links.map((link) => link.path), ['/verifikasi', '/tugas/master']);
   });
 
-  test('Petualangan tersedia di menu untuk semua aktor', () {
-    for (final actor in AuthActor.values) {
-      final petualangan = HomeShell.extrasFor(
-        _session(actor),
-      ).where((e) => e.path == '/petualangan');
+  testWidgets('Belajar mengelompokkan Materi, Karakter dan Kalender siswa', (tester) async {
+    await _show(tester, const LearningHub(), _auth(actor: AuthActor.siswa));
+    final links = tester.widgetList<NavigationLink>(find.byType(NavigationLink));
+    expect(links.map((link) => link.path), ['/materi', '/karakter', '/kalender']);
+  });
 
-      expect(
-        petualangan,
-        isNotEmpty,
-        reason: 'Petualangan harus ada di menu ${actor.name}',
-      );
-      expect(petualangan.single.label, 'Petualangan');
-      // Halaman penuh (WebView), bukan anak ShellRoute.
-      expect(petualangan.single.inShell, isFalse);
-    }
+  testWidgets('Pencapaian siswa mengelompokkan game dan penghargaan', (tester) async {
+    await _show(tester, const AchievementsHub(), _auth(actor: AuthActor.siswa));
+    final links = tester.widgetList<NavigationLink>(find.byType(NavigationLink));
+    expect(links.map((link) => link.path), ['/poin', '/badge', '/game', '/arcade', '/petualangan']);
   });
 
   test('ApiConfig.webUrl memakai base URL aplikasi untuk halaman web', () {
-    expect(
-      ApiConfig.webUrl('/game-29-karakter'),
-      '${ApiConfig.baseUrl}/game-29-karakter',
-    );
-    expect(
-      ApiConfig.webUrl('mobile-bridge/abc'),
-      '${ApiConfig.baseUrl}/mobile-bridge/abc',
-    );
-    // URL absolut dibiarkan apa adanya.
-    expect(
-      ApiConfig.webUrl('https://contoh.test/x'),
-      'https://contoh.test/x',
-    );
+    expect(ApiConfig.webUrl('/game-29-karakter'), '${ApiConfig.baseUrl}/game-29-karakter');
+    expect(ApiConfig.webUrl('mobile-bridge/abc'), '${ApiConfig.baseUrl}/mobile-bridge/abc');
+    expect(ApiConfig.webUrl('https://contoh.test/x'), 'https://contoh.test/x');
   });
 }
 
-AuthSession _session(AuthActor actor) => AuthSession(
-  token: 'test',
-  expiresAt: null,
-  username: 'tester',
-  role: actor.name,
-  permissions: const [],
-  actor: actor,
+Iterable<String> _paths(AuthState auth) => NavigationPolicy(auth).destinations.map((destination) => destination.path);
+
+AuthState _auth({AuthActor actor = AuthActor.staff, String? role, List<String> permissions = const []}) => AuthState(
+  status: AuthStatus.authenticated,
+  session: AuthSession(token: 'test', expiresAt: null, username: 'tester', role: role, permissions: permissions, actor: actor),
 );
+
+Future<void> _show(WidgetTester tester, Widget hub, AuthState auth) => tester.pumpWidget(ProviderScope(
+  overrides: [authControllerProvider.overrideWith(() => _FakeAuth(auth))],
+  child: MaterialApp(home: Scaffold(body: hub)),
+));
+
+class _FakeAuth extends AuthController {
+  _FakeAuth(this.auth);
+  final AuthState auth;
+
+  @override
+  AuthState build() => auth;
+}
