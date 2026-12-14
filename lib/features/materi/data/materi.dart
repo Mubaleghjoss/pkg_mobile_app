@@ -76,10 +76,16 @@ class MateriFolder {
     required this.name,
     this.materiCount,
     this.parentId,
+    this.description,
+    this.sortOrder = 0,
+    this.isActive = true,
   });
 
   final int id;
   final String name;
+  final String? description;
+  final int sortOrder;
+  final bool isActive;
 
   /// Jumlah materi di folder ini. Hanya dikirim `GET /materi/folders`;
   /// folder yang menempel pada satu materi (`materi.folder`) tidak membawanya.
@@ -91,6 +97,9 @@ class MateriFolder {
         name: '${json['name'] ?? json['nama'] ?? 'Tanpa folder'}',
         materiCount: (json['materi_count'] as num?)?.toInt(),
         parentId: (json['parent_id'] as num?)?.toInt(),
+        description: json['description'] as String?,
+        sortOrder: (json['sort_order'] as num?)?.toInt() ?? 0,
+        isActive: json['is_active'] != false && json['is_active'] != 0,
       );
 }
 

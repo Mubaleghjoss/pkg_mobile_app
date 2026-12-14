@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../../app/providers.dart';
+import '../../../shared/widgets/schedule_focus.dart';
+import '../../../shared/widgets/pkg_ui.dart';
 import '../../../core/network/api_result.dart';
 import '../data/face_attendance_repository.dart';
 import 'face_camera_screen.dart';
@@ -164,7 +166,7 @@ class _FaceAttendanceScreenState extends ConsumerState<FaceAttendanceScreen> {
     final profile = ref.watch(faceProfileStatusProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Presensi Wajah')),
-      body: profile.when(
+      body: ScheduleFocus(child: profile.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => _ErrorState(
           message: error.toString(),
@@ -184,7 +186,7 @@ class _FaceAttendanceScreenState extends ConsumerState<FaceAttendanceScreen> {
             onScan: _scan,
           );
         },
-      ),
+      )),
     );
   }
 }
@@ -208,27 +210,20 @@ class _StatusContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final enrolled = status.configured && status.status == 'active';
     final needsMobileEnrollment =
         status.legacyProfile || status.status == 'needs_mobile_enrollment';
     return ListView(
-      padding: const EdgeInsets.all(20),
+      padding: pkgPagePadding(MediaQuery.sizeOf(context).width, maxWidth: 600),
       children: [
-        Icon(
-          enrolled ? Icons.face_retouching_natural : Icons.face_outlined,
-          size: 64,
-          color: enrolled ? scheme.primary : scheme.secondary,
-        ),
-        const SizedBox(height: 16),
-        Text(
-          enrolled
+        PkgHero(
+          leading: Icon(enrolled ? Icons.face_retouching_natural : Icons.face_outlined, color: Colors.white, size: 40),
+          title: enrolled
               ? 'Profil wajah Android terdaftar'
               : (needsMobileEnrollment
                     ? 'Data awal Android perlu dibuat ulang'
                     : 'Profil wajah wajib didaftarkan'),
-          style: Theme.of(context).textTheme.headlineSmall,
-          textAlign: TextAlign.center,
+          subtitle: enrolled ? 'Pilih scan saat Anda siap.' : 'Siapkan kamera untuk pendaftaran.',
         ),
         const SizedBox(height: 12),
         Text(

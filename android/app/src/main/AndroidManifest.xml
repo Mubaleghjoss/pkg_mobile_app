@@ -15,10 +15,14 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
     <application
-        android:label="PKG Panunggangan"
-        android:name="${applicationName}"
+        android:label="${appLabel}"
+        android:name=".PkgApplication"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round">
+        <receiver android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
+            android:exported="false" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="pkg_aktivitas" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

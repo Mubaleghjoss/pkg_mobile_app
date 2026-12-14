@@ -147,7 +147,7 @@ void main() {
       ]);
       expect(n1, 1);
       expect(notif.dipanggil.single.judul, 'Tugas diverifikasi pamong');
-      expect(notif.dipanggil.single.isi, contains('Mengaji'));
+      expect(notif.dipanggil.single.isi, isNot(contains('Mengaji')));
 
       // Payload sama dimuat ulang → tidak ada notifikasi tambahan.
       final n2 = await watcher.periksa([
@@ -175,7 +175,7 @@ void main() {
       expect(n, 4);
       expect(notif.dipanggil.length, 1);
       expect(notif.dipanggil.single.judul, '4 tugas diverifikasi pamong');
-      expect(notif.dipanggil.single.isi, contains('dan lainnya'));
+      expect(notif.dipanggil.single.isi, 'Buka aplikasi untuk melihat perubahan tugas.');
     });
 
     test('daftar kosong menetapkan baseline kosong, tanpa notifikasi', () async {

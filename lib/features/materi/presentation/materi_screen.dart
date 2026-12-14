@@ -5,45 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
+import '../../../app/navigation/navigation_policy.dart';
+import '../../auth/application/auth_controller.dart';
+import 'admin_materi_screen.dart';
 import '../../../core/network/paginated.dart';
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../data/materi.dart';
 
-/// Filter aktif pada daftar materi: kata kunci + folder.
-///
-/// Backend `GET /materi` sudah menerima `search` dan `folder_id`; sebelumnya
-/// app selalu mengirim halaman pertama tanpa filter sehingga materi lama sulit
-/// ditemukan. Pencarian dijalankan di server agar konsisten dengan web.
-class MateriFilter {
-  const MateriFilter({this.search = '', this.folderId});
-
-  final String search;
-  final int? folderId;
-
-  MateriFilter copyWith({String? search, int? folderId, bool clearFolder = false}) {
-    return MateriFilter(
-      search: search ?? this.search,
-      folderId: clearFolder ? null : (folderId ?? this.folderId),
-    );
-  }
-}
-
-class MateriFilterController extends Notifier<MateriFilter> {
-  @override
-  MateriFilter build() => const MateriFilter();
-
-  void setSearch(String value) => state = state.copyWith(search: value);
-
-  void setFolder(int? id) => id == null
-      ? state = state.copyWith(clearFolder: true)
-      : state = state.copyWith(folderId: id);
-}
-
-final materiFilterProvider =
-    NotifierProvider<MateriFilterController, MateriFilter>(
-  MateriFilterController.new,
-);
+typedef _MateriQuery = ({String? group, String search, int? folderId, int page});
 
 /// Daftar folder materi untuk chip filter.
 ///
@@ -52,26 +22,40 @@ final materiFilterProvider =
 /// baris chip jadi sampah, jadi folder tanpa materi disaring. Kalau backend
 /// tidak mengirim `materi_count`, seluruh folder tetap ditampilkan.
 final materiFoldersProvider =
-    FutureProvider<List<MateriFolder>>((ref) async {
+    FutureProvider.family<List<MateriFolder>, String?>((ref, group) async {
+  ref.watch(authControllerProvider.select((a) => a.session));
   final result = await ref.watch(materiRepositoryProvider).folders();
   if (!result.ok || result.data == null) {
     throw Exception(result.error ?? 'Gagal memuat folder materi');
   }
-  final semua = result.data!;
+  final all = result.data!;
+  final roots = all.where((f) => f.parentId == null && f.name == group).map((f) => f.id).toSet();
+  final ids = roots.length == 1 ? roots : <int>{};
+  var previous = -1;
+  while (previous != ids.length) {
+    previous = ids.length;
+    ids.addAll(all.where((f) => ids.contains(f.parentId)).map((f) => f.id));
+  }
+  final semua = group == null ? all : all.where((f) => ids.contains(f.id)).toList();
   final berisi = semua.where((f) => (f.materiCount ?? 0) > 0).toList();
   final dipakai = berisi.isEmpty ? semua : berisi;
   return dipakai
     ..sort((a, b) => (b.materiCount ?? 0).compareTo(a.materiCount ?? 0));
 });
 
-/// Daftar materi pembinaan mengikuti filter aktif.
-final materiListProvider =
-    FutureProvider<Paginated<Materi>>((ref) async {
-  final filter = ref.watch(materiFilterProvider);
+/// Pencarian dijalankan di server berdasarkan filter halaman yang meminta.
+final _materiListProvider =
+    FutureProvider.autoDispose.family<Paginated<Materi>, _MateriQuery>((
+  ref,
+  query,
+) async {
+  ref.watch(authControllerProvider.select((a) => a.session));
   final result = await ref.watch(materiRepositoryProvider).list(
+        page: query.page,
         perPage: 50,
-        search: filter.search,
-        folderId: filter.folderId,
+        search: query.search,
+        folderId: query.folderId,
+        group: query.group,
       );
   if (!result.ok || result.data == null) {
     throw Exception(result.error ?? 'Gagal memuat materi');
@@ -80,16 +64,19 @@ final materiListProvider =
 });
 
 final materiDetailProvider =
-    FutureProvider.family<Materi, int>((ref, id) async {
+    FutureProvider.autoDispose.family<Materi, int>((ref, id) async {
+  ref.watch(authControllerProvider.select((a) => a.session));
   final result = await ref.watch(materiRepositoryProvider).detail(id);
-  if (!result.ok || result.data == null) {
+  if (!result.ok || result.data?.id != id) {
     throw Exception(result.error ?? 'Gagal memuat materi');
   }
   return result.data!;
 });
 
 class MateriScreen extends ConsumerStatefulWidget {
-  const MateriScreen({super.key});
+  const MateriScreen({super.key, this.group});
+
+  final String? group;
 
   @override
   ConsumerState<MateriScreen> createState() => _MateriScreenState();
@@ -98,6 +85,16 @@ class MateriScreen extends ConsumerStatefulWidget {
 class _MateriScreenState extends ConsumerState<MateriScreen> {
   final _cari = TextEditingController();
   Timer? _debounce;
+  String _search = '';
+  int? _folderId;
+  int _page = 1;
+
+  _MateriQuery get _query => (
+    group: widget.group,
+    page: _page,
+    search: _search,
+    folderId: _folderId,
+  );
 
   @override
   void dispose() {
@@ -109,21 +106,45 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
   /// Tunda 400 ms supaya tiap ketikan tidak memanggil API.
   void _onCariChanged(String value) {
     _debounce?.cancel();
+    // Perbarui tombol bersihkan segera; tunda hanya pencarian server.
+    setState(() {});
     _debounce = Timer(const Duration(milliseconds: 400), () {
       if (!mounted) return;
-      ref.read(materiFilterProvider.notifier).setSearch(value);
+      setState(() {
+        _page = 1;
+        _search = value.trim();
+      });
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final list = ref.watch(materiListProvider);
-    final filter = ref.watch(materiFilterProvider);
-    final folders = ref.watch(materiFoldersProvider);
+    final list = ref.watch(_materiListProvider(_query));
+    final folders = ref.watch(materiFoldersProvider(widget.group));
     final theme = Theme.of(context);
 
     return Column(
       children: [
+        if (widget.group != null)
+          Wrap(alignment: WrapAlignment.center, children: [
+            TextButton.icon(
+              icon: const Icon(Icons.library_books_outlined),
+              label: const Text('Semua materi'),
+              onPressed: () => context.push('/materi'),
+            ),
+            if (NavigationPolicy(ref.watch(authControllerProvider)).isAdmin)
+              TextButton.icon(
+            icon: const Icon(Icons.settings_outlined),
+            label: const Text('Kelola materi'),
+            onPressed: () async {
+              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AdminMateriScreen(group: widget.group!)));
+              if (mounted) {
+                ref.invalidate(materiFoldersProvider(widget.group));
+                ref.invalidate(_materiListProvider(_query));
+              }
+            },
+              ),
+          ]),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: TextField(
@@ -142,8 +163,10 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                       onPressed: () {
                         _cari.clear();
                         _debounce?.cancel();
-                        ref.read(materiFilterProvider.notifier).setSearch('');
-                        setState(() {});
+                        setState(() {
+                          _page = 1;
+                          _search = '';
+                        });
                       },
                     ),
               border: const OutlineInputBorder(),
@@ -154,7 +177,7 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
           data: (items) => items.isEmpty
               ? const SizedBox.shrink()
               : SizedBox(
-                  height: 48,
+                  height: 48 + MediaQuery.textScalerOf(context).scale(16),
                   child: ListView(
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -162,51 +185,61 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                       Padding(
                         padding: const EdgeInsets.only(right: 6, top: 8),
                         child: ChoiceChip(
+                          avatar: const Icon(Icons.folder_copy_outlined),
+                          showCheckmark: false,
                           label: const Text('Semua folder'),
-                          selected: filter.folderId == null,
-                          onSelected: (_) => ref
-                              .read(materiFilterProvider.notifier)
-                              .setFolder(null),
+                          selected: _folderId == null,
+                          onSelected: (_) => setState(() { _page = 1; _folderId = null; }),
                         ),
                       ),
                       ...items.map(
                         (f) => Padding(
                           padding: const EdgeInsets.only(right: 6, top: 8),
                           child: ChoiceChip(
+                            avatar: Icon(_folderId == f.id ? Icons.folder_open : Icons.folder_outlined),
+                            showCheckmark: false,
                             label: Text(
                               f.materiCount == null
                                   ? f.name
                                   : '${f.name} (${f.materiCount})',
                             ),
-                            selected: filter.folderId == f.id,
-                            onSelected: (_) => ref
-                                .read(materiFilterProvider.notifier)
-                                .setFolder(f.id),
+                            selected: _folderId == f.id,
+                            onSelected: (_) => setState(() { _page = 1; _folderId = f.id; }),
                           ),
                         ),
                       ),
                     ],
                   ),
                 ),
-          orElse: () => const SizedBox.shrink(),
+          error: (_, _) => TextButton.icon(
+            onPressed: () => ref.invalidate(materiFoldersProvider(widget.group)),
+            icon: const Icon(Icons.refresh), label: const Text('Muat ulang folder')),
+          orElse: () => const LinearProgressIndicator(),
         ),
         Expanded(
           child: RefreshIndicator(
             onRefresh: () async {
-              ref.invalidate(materiFoldersProvider);
-              ref.invalidate(materiListProvider);
-              await ref.read(materiListProvider.future);
+              ref.invalidate(materiFoldersProvider(widget.group));
+              final provider = _materiListProvider(_query);
+              ref.invalidate(provider);
+              try { await ref.read(provider.future); } catch (_) { /* ErrorPanel */ }
             },
             child: list.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => ErrorPanel(
                 message: '$e'.replaceFirst('Exception: ', ''),
-                onRetry: () => ref.invalidate(materiListProvider),
+                onRetry: () => ref.invalidate(_materiListProvider(_query)),
               ),
               data: (page) {
+                if (page.items.isEmpty && _page > 1) {
+                  return Center(child: TextButton(
+                    onPressed: () => setState(() => _page = 1),
+                    child: const Text('Kembali ke halaman pertama'),
+                  ));
+                }
                 if (page.items.isEmpty) {
                   return ErrorPanel(
-                    message: filter.search.isEmpty && filter.folderId == null
+                    message: _search.isEmpty && _folderId == null
                         ? 'Belum ada materi yang dipublikasikan.'
                         : 'Tidak ada materi yang cocok dengan filter ini.',
                   );
@@ -218,21 +251,32 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                     if (i == 0) {
                       return FadeSlideIn(
                         child: Card(
-                          color: theme.colorScheme.surfaceContainerHighest,
+                          color: theme.colorScheme.primaryContainer,
                           child: Padding(
                             padding: const EdgeInsets.all(14),
                             child: Row(
                               children: [
-                                const Icon(Icons.menu_book_outlined),
+                                if (_page > 1)
+                                  IconButton(
+                                    tooltip: 'Halaman sebelumnya',
+                                    onPressed: () => setState(() => _page--),
+                                    icon: const Icon(Icons.chevron_left),
+                                  )
+                                else
+                                  const Icon(Icons.menu_book_outlined),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
-                                    '${page.meta.total} materi tersedia. Materi '
-                                    'dibuat admin lewat web; di sini kamu '
-                                    'membacanya.',
+                                    '${page.meta.total} materi tersedia.',
                                     style: theme.textTheme.bodySmall,
                                   ),
                                 ),
+                                if (_page < page.meta.lastPage)
+                                  IconButton(
+                                    tooltip: 'Halaman berikutnya',
+                                    onPressed: () => setState(() => _page++),
+                                    icon: const Icon(Icons.chevron_right),
+                                  ),
                               ],
                             ),
                           ),

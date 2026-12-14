@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_result.dart';
 import '../../../core/network/paginated.dart';
+import '../../../core/storage/session_store.dart';
 import 'verifikasi_models.dart';
 
 /// Antrean verifikasi tugas PKG untuk akun pamong/admin (token model `User`).
@@ -17,7 +18,9 @@ import 'verifikasi_models.dart';
 /// admin memperoleh `scope == 'all'`. Percobaan menyentuh siswa non-binaan
 /// ditolak backend dengan 403 `SISWA_NOT_ASSIGNED`.
 class VerifikasiRepository {
-  VerifikasiRepository(this._dio);
+  VerifikasiRepository(this._dio, {SessionSnapshot? snapshot}) : _snapshot = snapshot;
+
+  final SessionSnapshot? _snapshot;
 
   final Dio _dio;
 
@@ -32,6 +35,7 @@ class VerifikasiRepository {
       final mapped = ApiResponseMapper.map(
         await _dio.get<dynamic>(
           '/pamong/verifikasi',
+          options: _snapshot == null ? null : ApiClientFactory.requireSession(_snapshot),
           queryParameters: {
             'status': status,
             'page': page,
@@ -41,7 +45,7 @@ class VerifikasiRepository {
           },
         ),
       );
-      if (!mapped.ok) {
+      if (!mapped.ok || (_snapshot != null && mapped.data?['success'] != true)) {
         return ApiResult.failure(
           mapped.error ?? 'Gagal memuat antrean verifikasi',
           statusCode: mapped.statusCode,
@@ -49,6 +53,7 @@ class VerifikasiRepository {
       }
       final items = (mapped.data?['data'] as List? ?? const [])
           .whereType<Map>()
+          .where((e) => _snapshot == null || e['is_verified'] is bool)
           .map((e) => VerifikasiItem.fromJson(e.cast<String, dynamic>()))
           .toList(growable: false);
       final metaMap =

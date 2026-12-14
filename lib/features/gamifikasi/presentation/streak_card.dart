@@ -4,15 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../shared/widgets/animations.dart';
 import '../application/gamifikasi_providers.dart';
 
-/// Kartu streak harian untuk beranda.
+/// Kartu streak lama di hub Pencapaian.
 ///
-/// Sumber datanya `GET /gamifikasi/ringkasan` (`streak.kehadiran` dan
-/// `streak.karakter`) — endpoint yang sama dipakai layar Poin, jadi kartu ini
-/// tidak menambah panggilan jaringan baru saat keduanya dibuka.
-///
-/// Kartu sengaja *diam* saat data gagal/masih dimuat: streak adalah pelengkap
-/// motivasi, bukan informasi utama beranda, sehingga error-nya tidak boleh
-/// menutupi daftar tugas.
+/// Berbagi ringkasan gamifikasi dengan layar Poin. Kartu sengaja tidak
+/// ditampilkan saat data gagal atau masih dimuat agar tautan hub tetap tersedia.
 class StreakCard extends ConsumerWidget {
   const StreakCard({super.key, this.judul = 'Streak harian'});
 
@@ -22,7 +17,7 @@ class StreakCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ringkasan = ref.watch(gamifikasiRingkasanProvider);
     final data = ringkasan.asData?.value;
-    if (data == null) return const SizedBox.shrink();
+    if (ringkasan.isLoading || data == null) return const SizedBox.shrink();
 
     final theme = Theme.of(context);
     final hadir = data.streakKehadiran;

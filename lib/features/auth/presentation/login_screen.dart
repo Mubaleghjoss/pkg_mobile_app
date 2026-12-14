@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/pkg_logo.dart';
+import '../../../shared/widgets/pkg_ui.dart';
+import '../../../shared/widgets/state_widgets.dart';
 import '../application/auth_controller.dart';
 import '../../presensi/presentation/face_camera_screen.dart';
 
@@ -36,16 +38,9 @@ class LoginScreen extends ConsumerStatefulWidget {
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends ConsumerState<LoginScreen>
-    with SingleTickerProviderStateMixin {
-  @override
-  void initState() {
-    super.initState();
-  }
-
+class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void dispose() {
-    _tabs.dispose();
     _idCtrl.dispose();
     _passwordCtrl.dispose();
     super.dispose();
@@ -55,13 +50,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   final _idCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   bool _obscure = true;
-  late final TabController _tabs = TabController(length: 3, vsync: this)
-    ..addListener(() {
-      if (mounted) setState(() {});
-    });
+  int _account = 0;
+  static const _roles = ['Pamong', 'Siswa', 'Orang tua'];
 
   ({String label, IconData icon, String hint}) get _mode =>
-      switch (_tabs.index) {
+      switch (_account) {
         1 => (
           label: 'NIS siswa',
           icon: Icons.badge_outlined,
@@ -84,12 +77,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       };
 
   Future<void> _submit() async {
+    if (ref.read(authControllerProvider).submitting) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final notifier = ref.read(authControllerProvider.notifier);
     final id = _idCtrl.text.trim();
     final pass = _passwordCtrl.text;
 
-    switch (_tabs.index) {
+    switch (_account) {
       case 1:
         await notifier.loginSiswa(nis: id, password: pass);
       case 2:
@@ -106,57 +100,48 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     final theme = Theme.of(context);
 
     return Scaffold(
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Form(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 448),
+              child: Form(
               key: _formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Center(child: PkgLogo(size: 84)),
-                  const SizedBox(height: 14),
-                  Text(
-                    'PKG Panunggangan',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
+                  const PkgHero(
+                    leading: PkgLogo(size: 64, showRing: true),
+                    title: 'PKG Panunggangan',
+                    subtitle: 'Portal resmi PKG Panunggangan',
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Portal resmi PKG Panunggangan',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 20),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: TabBar(
-                      controller: _tabs,
-                      dividerColor: Colors.transparent,
-                      labelStyle: theme.textTheme.labelLarge,
-                      tabs: const [
-                        Tab(text: 'Pamong'),
-                        Tab(text: 'Siswa'),
-                        Tab(text: 'Orang tua'),
-                      ],
-                    ),
+                  const SizedBox(height: 24),
+                  const PkgSectionTitle('Masuk sebagai'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (var i = 0; i < _roles.length; i++)
+                        ChoiceChip(
+                          label: Text(_roles[i]),
+                          selected: i == _account,
+                          onSelected: auth.submitting ? null : (selected) {
+                            if (selected) setState(() => _account = i);
+                          },
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 20),
                   TextFormField(
-                    // Key berganti per tab supaya validator & autofill direset.
-                    key: ValueKey('id-${_tabs.index}'),
+                    // Reset validation when the account type changes.
+                    key: ValueKey('id-$_account'),
                     controller: _idCtrl,
                     autofillHints: const [AutofillHints.username],
                     textInputAction: TextInputAction.next,
-                    keyboardType: _tabs.index == 1
+                    keyboardType: _account == 1
                         ? TextInputType.number
                         : TextInputType.text,
                     decoration: InputDecoration(
@@ -213,7 +198,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  auth.error!,
+                                  friendlyError(auth.error!),
                                   style: TextStyle(
                                     color: theme.colorScheme.onErrorContainer,
                                   ),
@@ -263,6 +248,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
                     style: theme.textTheme.bodySmall,
                   ),
                 ],
+              ),
               ),
             ),
           ),

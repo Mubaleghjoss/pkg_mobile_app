@@ -1,9 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-/// Sesi login yang dipersist di perangkat.
+/// Sesi login yang dapat disimpan secara aman.
 /// Jenis pemilik token. Backend punya dua tabel akun berbeda:
 /// `users` (admin/pamong, endpoint `/login`) dan `siswa` (siswa & orang tua,
 /// endpoint `/siswa/login` dan `/ortu/login`). Token keduanya sama-sama
@@ -114,91 +113,146 @@ class AuthSession {
       );
 }
 
-/// Penyimpanan sesi.
-///
-/// Token adalah kredensial, jadi target utamanya `flutter_secure_storage`
-/// (Keystore di Android). Di platform yang tidak mendukungnya (mis. web, atau
-/// Android tanpa Keystore yang sehat) otomatis jatuh ke `shared_preferences`
-/// supaya aplikasi tidak mati — status fallback diekspos via [usingFallback]
-/// agar bisa ditampilkan di layar debug.
-abstract class SessionStore {
-  Future<AuthSession?> read();
-  Future<void> write(AuthSession session);
-  Future<void> clear();
+/// Sesi yang dipakai satu request. Login baru punya identitas berbeda walaupun
+/// backend mengembalikan bearer token yang sama.
+class SessionSnapshot {
+  SessionSnapshot._(this.session, [Object? identity])
+      : _identity = identity ?? Object();
+
+  final AuthSession session;
+  final Object _identity;
+
+  bool isSameSession(SessionSnapshot? other) =>
+      identical(_identity, other?._identity);
 }
 
-class SecureSessionStore implements SessionStore {
-  // flutter_secure_storage 11.x: EncryptedSharedPreferences sudah menjadi
-  // implementasi default di Android, opsi `encryptedSharedPreferences` dihapus.
+/// Menyerialkan perubahan cache dan penyimpanan supaya perbandingan sesi dan
+/// mutasinya atomik, termasuk saat beberapa respons 401 tiba bersamaan.
+abstract class SessionStore {
+  Future<void> _pending = Future<void>.value();
+  bool _loaded = false;
+  SessionSnapshot? _current;
+
+  Future<AuthSession?> _load();
+  Future<void> _persist(AuthSession? session);
+
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final result = _pending.then((_) => action());
+    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  Future<SessionSnapshot?> readSnapshot() => _enqueue(() async {
+        if (!_loaded) {
+          final session = await _load();
+          if (session != null) _current = SessionSnapshot._(session);
+          _loaded = true;
+        }
+        return _current;
+      });
+
+  Future<AuthSession?> read() async => (await readSnapshot())?.session;
+
+  Future<void> _set(SessionSnapshot? snapshot) async {
+    _loaded = true;
+    _current = snapshot;
+    await _persist(snapshot?.session);
+  }
+
+  Future<void> write(AuthSession session) =>
+      _enqueue(() => _set(SessionSnapshot._(session)));
+
+  Future<void> clear() => _enqueue(() => _set(null));
+
+  /// Abaikan balasan profil bila sesi atau profil berubah selama request.
+  Future<bool> updateProfileIfCurrent(
+    SessionSnapshot expected,
+    AuthSession session,
+  ) => _enqueue(() async {
+        if (!identical(_current, expected)) return false;
+        await _set(SessionSnapshot._(session, expected._identity));
+        return true;
+      });
+
+  /// Refresh mengganti kredensial, tetapi tidak menimpa metadata profil terbaru.
+  Future<AuthSession?> rotateIfCurrent(
+    SessionSnapshot expected, {
+    required String token,
+    DateTime? expiresAt,
+  }) => _enqueue(() async {
+        final current = _current;
+        if (current == null || !expected.isSameSession(current)) return null;
+        final next = current.session.copyWith(token: token, expiresAt: expiresAt);
+        await _set(SessionSnapshot._(next));
+        return next;
+      });
+
+  /// [onCleared] berjalan sebelum mutasi sesi berikutnya; callback jangan await
+  /// operasi store. Pembaruan profil saja tidak mengubah identitas sesi.
+  Future<bool> clearIfCurrent(
+    SessionSnapshot expected, {
+    void Function()? onCleared,
+  }) => _enqueue(() async {
+        if (!expected.isSameSession(_current)) return false;
+        await _set(null);
+        onCleared?.call();
+        return true;
+      });
+}
+
+class SecureSessionStore extends SessionStore {
   SecureSessionStore({FlutterSecureStorage? storage})
-      : _secure = storage ?? const FlutterSecureStorage();
+      : _secure = storage ?? const FlutterSecureStorage(
+          aOptions: AndroidOptions(resetOnError: false),
+        );
 
   static const _key = 'pkg_auth_session_v1';
 
   final FlutterSecureStorage _secure;
   bool _fallback = false;
 
+  /// Operasi secure storage terakhir gagal; cache proses tetap digunakan.
   bool get usingFallback => _fallback;
 
   @override
-  Future<AuthSession?> read() async {
-    final raw = await _guard(
-      () => _secure.read(key: _key),
-      fallback: () async =>
-          (await SharedPreferences.getInstance()).getString(_key),
-    );
+  Future<AuthSession?> _load() async {
+    String? raw;
+    try {
+      raw = await _secure.read(key: _key);
+    } catch (_) {
+      _fallback = true;
+      return null;
+    }
     if (raw == null || raw.isEmpty) return null;
     try {
       return AuthSession.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } catch (_) {
-      await clear();
+      // Abaikan data yang rusak. Jangan baca atau hapus legacy plain prefs.
       return null;
     }
   }
 
   @override
-  Future<void> write(AuthSession session) async {
-    final raw = jsonEncode(session.toJson());
-    await _guard(
-      () => _secure.write(key: _key, value: raw),
-      fallback: () async =>
-          (await SharedPreferences.getInstance()).setString(_key, raw),
-    );
-  }
-
-  @override
-  Future<void> clear() async {
-    await _guard(
-      () => _secure.delete(key: _key),
-      fallback: () async =>
-          (await SharedPreferences.getInstance()).remove(_key),
-    );
-  }
-
-  Future<T?> _guard<T>(
-    Future<T?> Function() primary, {
-    required Future<T?> Function() fallback,
-  }) async {
-    if (_fallback) return fallback();
+  Future<void> _persist(AuthSession? session) async {
     try {
-      return await primary();
+      if (session == null) {
+        await _secure.delete(key: _key);
+      } else {
+        await _secure.write(key: _key, value: jsonEncode(session.toJson()));
+      }
+      _fallback = false;
     } catch (_) {
+      // Cache sudah diperbarui. Jangan jatuh ke penyimpanan plaintext.
       _fallback = true;
-      return fallback();
     }
   }
 }
 
 /// Store in-memory untuk test.
-class MemorySessionStore implements SessionStore {
-  AuthSession? _session;
+class MemorySessionStore extends SessionStore {
+  @override
+  Future<AuthSession?> _load() async => null;
 
   @override
-  Future<void> clear() async => _session = null;
-
-  @override
-  Future<AuthSession?> read() async => _session;
-
-  @override
-  Future<void> write(AuthSession session) async => _session = session;
+  Future<void> _persist(AuthSession? session) async {}
 }

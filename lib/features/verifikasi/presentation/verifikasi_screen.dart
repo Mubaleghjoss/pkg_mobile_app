@@ -3,7 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../app/providers.dart';
-import '../../../shared/widgets/animations.dart';
+import '../../../app/navigation/notification_focus.dart';
+import '../../../core/storage/session_store.dart';
+import '../../../shared/widgets/pkg_ui.dart';
+import '../../auth/application/auth_controller.dart';
+import '../../tugas/presentation/task_focus.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../../shared/widgets/text_input_dialog.dart';
 import '../data/verifikasi_models.dart';
@@ -22,11 +26,26 @@ final verifikasiFilterProvider =
   VerifikasiFilterController.new,
 );
 
+class _Page extends Notifier<int> {
+  @override
+  int build() {
+    ref.watch(verifikasiFilterProvider);
+    ref.watch(authControllerProvider.select((auth) => auth.session));
+    return 1;
+  }
+
+  void show(int page) => state = page;
+}
+
+final _page = NotifierProvider<_Page, int>(_Page.new);
+
 final verifikasiListProvider = FutureProvider<AntreanVerifikasi>((ref) async {
   final status = ref.watch(verifikasiFilterProvider);
+  final page = ref.watch(_page);
+  ref.watch(authControllerProvider.select((auth) => auth.session));
   final result = await ref
       .watch(verifikasiRepositoryProvider)
-      .list(status: status, perPage: 30);
+      .list(status: status, perPage: 30, page: page);
   if (!result.ok || result.data == null) {
     throw Exception(result.error ?? 'Gagal memuat antrean verifikasi');
   }
@@ -49,14 +68,18 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
   final _dipilih = <int>{};
   bool _sibuk = false;
 
-  Future<void> _verifikasi(VerifikasiItem item) async {
+  bool _current(AuthSession? session) => mounted && session != null &&
+      !session.isExpired && identical(ref.read(authControllerProvider).session, session);
+
+  Future<void> _verifikasi(VerifikasiItem item, [VoidCallback? done]) async {
+    final session = ref.read(authControllerProvider).session;
     final notes = await _tanyaCatatan(
       judul: 'Verifikasi tugas',
       pesan: '${item.karakterNama} — ${item.siswaNama}',
       label: 'Catatan pamong (opsional)',
       tombol: 'Verifikasi',
     );
-    if (notes == null) return;
+    if (notes == null || !_current(session)) return;
 
     setState(() => _sibuk = true);
     final r = await ref
@@ -64,6 +87,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
         .verify(item.id, notes: notes.isEmpty ? null : notes);
     if (!mounted) return;
     setState(() => _sibuk = false);
+    if (!_current(session)) return;
 
     if (!r.ok) {
       _pesan(r.error ?? 'Gagal memverifikasi');
@@ -72,23 +96,30 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
     _dipilih.remove(item.id);
     ref.invalidate(verifikasiListProvider);
     _pesan('Terverifikasi. +${r.data?.poin ?? 0} poin untuk ${item.siswaNama}');
+    done?.call();
   }
 
   Future<void> _batalkan(VerifikasiItem item) async {
+    final session = ref.read(authControllerProvider).session;
     final reason = await _tanyaCatatan(
       judul: 'Batalkan verifikasi?',
       pesan: 'Poin yang sudah diberikan akan ditarik kembali.',
-      label: 'Alasan (opsional)',
-      tombol: 'Batalkan',
+      label: 'Alasan (minimal 5 karakter)',
+      tombol: 'Tarik verifikasi',
     );
-    if (reason == null) return;
+    if (reason == null || !_current(session)) return;
+    if (reason.trim().runes.length < 5) {
+      _pesan('Alasan wajib diisi minimal 5 karakter.');
+      return;
+    }
 
     setState(() => _sibuk = true);
     final r = await ref
         .read(verifikasiRepositoryProvider)
-        .unverify(item.id, reason: reason.isEmpty ? null : reason);
+        .unverify(item.id, reason: reason.trim());
     if (!mounted) return;
     setState(() => _sibuk = false);
+    if (!_current(session)) return;
 
     if (!r.ok) {
       _pesan(r.error ?? 'Gagal membatalkan verifikasi');
@@ -100,6 +131,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
 
   Future<void> _verifikasiMassal() async {
     if (_dipilih.isEmpty) return;
+    final session = ref.read(authControllerProvider).session;
     final ids = _dipilih.toList(growable: false);
     final notes = await _tanyaCatatan(
       judul: 'Verifikasi ${ids.length} tugas',
@@ -107,7 +139,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
       label: 'Catatan untuk semua (opsional)',
       tombol: 'Verifikasi semua',
     );
-    if (notes == null) return;
+    if (notes == null || !_current(session)) return;
 
     setState(() => _sibuk = true);
     final r = await ref
@@ -115,6 +147,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
         .bulkVerify(ids, notes: notes.isEmpty ? null : notes);
     if (!mounted) return;
     setState(() => _sibuk = false);
+    if (!_current(session)) return;
 
     if (!r.ok) {
       _pesan(r.error ?? 'Gagal verifikasi massal');
@@ -133,6 +166,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text('${hasil.berhasil.length} berhasil, '
             '${hasil.gagal.length} gagal'),
         content: Column(
@@ -182,13 +216,32 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = ref.watch(authControllerProvider);
+    if (!auth.isAuthenticated || auth.session?.isExpired != false || auth.session?.actor != AuthActor.staff) {
+      return const SizedBox.shrink();
+    }
+    ref.listen(authControllerProvider.select((auth) => auth.session), (_, _) => _dipilih.clear());
+    if (NotificationFocus.maybeOf(context)?.type == 'submission') {
+      return TaskFocus(
+        title: 'Tinjau pengajuan', path: '/verifikasi', busy: _sibuk,
+        builder: (value, close) => _kartu(value as VerifikasiItem, close),
+      );
+    }
     final status = ref.watch(verifikasiFilterProvider);
     final async = ref.watch(verifikasiListProvider);
 
     return Stack(
       children: [
         RefreshIndicator(
-          onRefresh: () async => ref.invalidate(verifikasiListProvider),
+          onRefresh: () async {
+            setState(_dipilih.clear);
+            try {
+              final pending = ref.refresh(verifikasiListProvider.future);
+              await pending;
+            } catch (_) {
+              // Retry is exposed by the error panel.
+            }
+          },
           child: async.when(
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (e, _) => ListView(
@@ -203,7 +256,9 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
             data: (antrean) {
               final items = antrean.page.items;
               return ListView(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
+                key: ValueKey((status, antrean.page.meta.currentPage)),
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: pkgPagePadding(MediaQuery.sizeOf(context).width, bottom: 112),
                 children: [
                   _ringkasan(antrean.ringkasan),
                   const SizedBox(height: 12),
@@ -217,12 +272,11 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
                       ),
                     )
                   else
-                    ...items.asMap().entries.map(
-                          (e) => FadeSlideIn(
-                            index: e.key,
-                            child: _kartu(e.value),
-                          ),
-                        ),
+                    PkgGrid(maxColumns: 2, minWidth: 340, children: [
+                      for (final item in items) _kartu(item),
+                    ]),
+                  if (antrean.page.meta.lastPage > 1 || antrean.page.meta.currentPage > 1)
+                    _pager(antrean),
                 ],
               );
             },
@@ -250,34 +304,26 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
     );
   }
 
-  Widget _ringkasan(VerifikasiMeta meta) {
-    return Row(
+  Widget _ringkasan(VerifikasiMeta meta) => PkgHero(
+    title: '${meta.menunggu} menunggu verifikasi',
+    subtitle: '${meta.terverifikasi} terverifikasi · ${meta.seluruhSiswa ? 'Semua siswa' : 'Siswa binaan'}',
+  );
+
+  Widget _pager(AntreanVerifikasi data) {
+    final meta = data.page.meta;
+    void show(int page) {
+      setState(_dipilih.clear);
+      ref.read(_page.notifier).show(page);
+    }
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Expanded(
-          child: StatCard(
-            label: 'Menunggu verifikasi',
-            value: '${meta.menunggu}',
-            icon: Icons.pending_actions_outlined,
-            color: Colors.orange,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: StatCard(
-            label: 'Sudah terverifikasi',
-            value: '${meta.terverifikasi}',
-            icon: Icons.verified_outlined,
-            color: Colors.green,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: StatCard(
-            label: meta.seluruhSiswa ? 'Cakupan' : 'Cakupan',
-            value: meta.seluruhSiswa ? 'Semua' : 'Binaan',
-            icon: Icons.groups_outlined,
-          ),
-        ),
+        IconButton(tooltip: 'Sebelumnya', icon: const Icon(Icons.chevron_left),
+          onPressed: meta.currentPage > 1 ? () => show(meta.currentPage - 1) : null),
+        Text('Hal. ${meta.currentPage} dari ${meta.lastPage}'),
+        IconButton(tooltip: 'Berikutnya', icon: const Icon(Icons.chevron_right),
+          onPressed: meta.hasMore ? () => show(meta.currentPage + 1) : null),
       ],
     );
   }
@@ -305,7 +351,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
     );
   }
 
-  Widget _kartu(VerifikasiItem item) {
+  Widget _kartu(VerifikasiItem item, [VoidCallback? done]) {
     final tgl = item.checkedAt == null
         ? '-'
         : DateFormat('d MMM yyyy HH:mm', 'id').format(item.checkedAt!);
@@ -320,8 +366,9 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
           children: [
             Row(
               children: [
-                if (!item.isVerified)
+                if (!item.isVerified && done == null && item.id > 0)
                   Checkbox(
+                    semanticLabel: 'Pilih pengajuan ${item.siswaNama} untuk ${item.karakterNama}',
                     value: terpilih,
                     onChanged: (v) => setState(() {
                       if (v ?? false) {
@@ -350,12 +397,11 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
                     ],
                   ),
                 ),
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text('${item.poin} poin'),
-                ),
               ],
             ),
+            const Divider(),
+            Text('${item.isVerified ? 'Terverifikasi' : 'Menunggu verifikasi'} · ${item.poin} poin · #${item.id}',
+              style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 6),
             Text('Dikerjakan: $tgl',
                 style: Theme.of(context).textTheme.bodySmall),
@@ -400,7 +446,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  const Icon(Icons.verified, size: 16, color: Colors.green),
+                  Icon(Icons.verified, size: 16, color: Theme.of(context).colorScheme.primary),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -417,12 +463,12 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
               alignment: Alignment.centerRight,
               child: item.isVerified
                   ? TextButton.icon(
-                      onPressed: _sibuk ? null : () => _batalkan(item),
+                      onPressed: _sibuk || item.id <= 0 ? null : () => _batalkan(item),
                       icon: const Icon(Icons.undo, size: 18),
                       label: const Text('Batalkan'),
                     )
                   : FilledButton.icon(
-                      onPressed: _sibuk ? null : () => _verifikasi(item),
+                      onPressed: _sibuk || item.id <= 0 ? null : () => _verifikasi(item, done),
                       icon: const Icon(Icons.check, size: 18),
                       label: const Text('Verifikasi'),
                     ),

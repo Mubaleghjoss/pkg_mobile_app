@@ -2,14 +2,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../app/navigation/navigation_hubs.dart';
+import '../../../app/navigation/notification_focus.dart';
+import '../../../shared/widgets/schedule_focus.dart';
 import '../../../app/providers.dart';
+import '../../../core/storage/session_store.dart';
+import '../../auth/application/auth_controller.dart';
 import '../../../shared/widgets/animations.dart';
+import '../../../shared/widgets/pkg_ui.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../data/ortu_models.dart';
 import '../data/ortu_repository.dart';
 
+final _parentSessionProvider = Provider<AuthSession?>((ref) {
+  final auth = ref.watch(authControllerProvider);
+  return auth.isAuthenticated && auth.session?.actor == AuthActor.ortu
+      ? auth.session
+      : null;
+});
+
+OrtuRepository _parentRepository(Ref ref) {
+  // Invalidate all cached monitoring data whenever the active session changes.
+  if (ref.watch(_parentSessionProvider) == null) {
+    throw StateError('Ringkasan anak hanya tersedia untuk akun orang tua.');
+  }
+  return ref.watch(ortuRepositoryProvider);
+}
+
+const _previewCount = 8;
+
 final ortuRingkasanProvider = FutureProvider<OrtuRingkasan>((ref) async {
-  final r = await ref.watch(ortuRepositoryProvider).ringkasan();
+  final r = await _parentRepository(ref).ringkasan();
   if (!r.ok || r.data == null) {
     throw Exception(r.error ?? 'Gagal memuat ringkasan');
   }
@@ -17,7 +40,7 @@ final ortuRingkasanProvider = FutureProvider<OrtuRingkasan>((ref) async {
 });
 
 final ortuTugasProvider = FutureProvider<OrtuTugasHalaman>((ref) async {
-  final r = await ref.watch(ortuRepositoryProvider).tugas(perPage: 30);
+  final r = await _parentRepository(ref).tugas(perPage: _previewCount);
   if (!r.ok || r.data == null) {
     throw Exception(r.error ?? 'Gagal memuat tugas anak');
   }
@@ -25,7 +48,7 @@ final ortuTugasProvider = FutureProvider<OrtuTugasHalaman>((ref) async {
 });
 
 final ortuPresensiProvider = FutureProvider<OrtuPresensiHalaman>((ref) async {
-  final r = await ref.watch(ortuRepositoryProvider).presensi(perPage: 30);
+  final r = await _parentRepository(ref).presensi(perPage: _previewCount);
   if (!r.ok || r.data == null) {
     throw Exception(r.error ?? 'Gagal memuat presensi anak');
   }
@@ -34,23 +57,34 @@ final ortuPresensiProvider = FutureProvider<OrtuPresensiHalaman>((ref) async {
 
 /// Dasbor monitoring orang tua: satu layar, tiga bagian (tugas, presensi,
 /// Quran) yang semuanya read-only. Orang tua tidak bisa mengerjakan tugas —
-/// backend menolak dengan `ORTU_READ_ONLY`, jadi tidak ada tombol aksi di sini.
+/// backend menolak dengan `ORTU_READ_ONLY`. Tautan membuka layar pantauan.
 class OrtuMonitoringScreen extends ConsumerWidget {
   const OrtuMonitoringScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final session = ref.watch(_parentSessionProvider);
+    if (session == null) return const SizedBox.shrink();
     final async = ref.watch(ortuRingkasanProvider);
 
-    return RefreshIndicator(
+    final focus = NotificationFocus.maybeOf(context);
+    final attendance = focus?.type == 'attendance_record' || focus?.type == 'attendance_schedule';
+    return ScheduleFocus(child: RefreshIndicator(
+      key: ObjectKey(session),
       onRefresh: () async {
-        ref.invalidate(ortuRingkasanProvider);
-        ref.invalidate(ortuTugasProvider);
-        ref.invalidate(ortuPresensiProvider);
+        final hadSummary = async.hasValue;
+        await Future.wait([
+          _refresh(() => ref.refresh(ortuRingkasanProvider.future)),
+          if (hadSummary) ...[
+            _refresh(() => ref.refresh(ortuTugasProvider.future)),
+            _refresh(() => ref.refresh(ortuPresensiProvider.future)),
+          ],
+        ]);
       },
       child: async.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           children: [
             const SizedBox(height: 80),
             ErrorPanel(
@@ -59,66 +93,60 @@ class OrtuMonitoringScreen extends ConsumerWidget {
             ),
           ],
         ),
-        data: (r) => ListView(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-          children: [
-            FadeSlideIn(child: _kartuAnak(context, r.siswa)),
-            const SizedBox(height: 12),
-            FadeSlideIn(index: 1, child: _bagianTugas(context, r.tugas)),
-            const SizedBox(height: 12),
-            FadeSlideIn(index: 2, child: _bagianQuran(context, r.quran)),
-            const SizedBox(height: 12),
-            FadeSlideIn(index: 3, child: _bagianPresensi(context, r.presensi)),
-            const SizedBox(height: 12),
-            FadeSlideIn(index: 4, child: _daftarTugasTerbaru(context, ref)),
-            const SizedBox(height: 12),
-            FadeSlideIn(index: 5, child: _riwayatPresensi(context, ref)),
-          ],
+        data: (r) => Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              children: [
+                _kartuAnak(context, r.siswa),
+                if (attendance) ...[
+                  _sectionHeading(context, 'Presensi anak'),
+                  _bagianPresensi(context, r.presensi),
+                  _riwayatPresensi(context, ref),
+                ],
+                _sectionHeading(context, 'Ringkasan progres'),
+                _bagianTugas(context, r.tugas),
+                _bagianQuran(context, r.quran),
+                if (!attendance) _bagianPresensi(context, r.presensi),
+                _sectionHeading(context, 'Lihat detail anak'),
+                const _ParentLinks(),
+                _sectionHeading(context, 'Aktivitas terbaru'),
+                _daftarTugasTerbaru(context, ref),
+                if (!attendance) _riwayatPresensi(context, ref),
+              ],
+            ),
+          ),
         ),
       ),
-    );
+    ));
   }
 
+  // Errors are presented by each provider's AsyncValue instead of the refresh
+  // gesture throwing an uncaught exception.
+  Future<void> _refresh<T>(Future<T> Function() reload) async {
+    try {
+      await reload();
+    } catch (_) {}
+  }
+
+  Widget _sectionHeading(BuildContext context, String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(8, 16, 8, 8),
+    child: Semantics(
+      header: true,
+      child: Text(text, style: Theme.of(context).textTheme.titleMedium),
+    ),
+  );
+
   Widget _kartuAnak(BuildContext context, OrtuSiswaInfo s) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 26,
-              child: Text(
-                s.nama.isEmpty ? '?' : s.nama.characters.first.toUpperCase(),
-                style: const TextStyle(fontSize: 20),
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    s.nama,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  Text(
-                    'NIS ${s.nis}${s.kelas == null ? '' : ' • ${s.kelas}'}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Mode orang tua — hanya memantau',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+    return PkgHero(
+      leading: Text(
+        'Mode orang tua — hanya memantau',
+        style: Theme.of(context).textTheme.labelMedium?.copyWith(color: Colors.white),
       ),
+      title: s.nama,
+      subtitle: 'NIS ${s.nis}${s.kelas == null ? '' : ' • ${s.kelas}'}',
     );
   }
 
@@ -148,6 +176,9 @@ class OrtuMonitoringScreen extends ConsumerWidget {
                 _mini(context, 'Poin', '${t.poinTerverifikasi}',
                     Theme.of(context).colorScheme.primary),
               ],
+            ),
+            const NavigationLink(
+              path: '/tugas', label: 'Tugas anak', icon: Icons.checklist_outlined,
             ),
           ],
         ),
@@ -181,6 +212,11 @@ class OrtuMonitoringScreen extends ConsumerWidget {
               Text('Terakhir membaca: ${q.terakhirMembaca}',
                   style: Theme.of(context).textTheme.bodySmall),
             ],
+            const NavigationLink(
+              path: '/quran',
+              label: 'Bacaan Quran anak',
+              icon: Icons.menu_book_outlined,
+            ),
           ],
         ),
       ),
@@ -264,7 +300,7 @@ class OrtuMonitoringScreen extends ConsumerWidget {
               ),
               error: (e, _) => Text('$e'.replaceFirst('Exception: ', '')),
               data: (h) {
-                final items = h.page.items.take(8).toList(growable: false);
+                final items = h.page.items.take(_previewCount);
                 if (items.isEmpty) {
                   return const Text('Belum ada tugas yang dikerjakan.');
                 }
@@ -350,7 +386,7 @@ class OrtuMonitoringScreen extends ConsumerWidget {
                           ),
                       const Divider(),
                     ],
-                    ...h.page.items.take(8).map(
+                    ...h.page.items.take(_previewCount).map(
                           (p) => ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
@@ -395,12 +431,14 @@ class OrtuMonitoringScreen extends ConsumerWidget {
         children: [
           Icon(icon, size: 18, color: Theme.of(context).colorScheme.primary),
           const SizedBox(width: 8),
-          Text(
-            teks,
-            style: Theme.of(context)
-                .textTheme
-                .titleSmall
-                ?.copyWith(fontWeight: FontWeight.w600),
+          Expanded(
+            child: Text(
+              teks,
+              style: Theme.of(context)
+                  .textTheme
+                  .titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       );
@@ -430,4 +468,37 @@ class OrtuMonitoringScreen extends ConsumerWidget {
         label: Text(teks),
         side: BorderSide(color: warna.withValues(alpha: 0.5)),
       );
+}
+
+class _ParentLinks extends StatelessWidget {
+  const _ParentLinks();
+
+  @override
+  Widget build(BuildContext context) => const Card(
+    child: Column(
+      children: [
+        NavigationLink(
+          path: '/tugas/riwayat',
+          label: 'Riwayat tugas',
+          icon: Icons.history_outlined,
+        ),
+        NavigationLink(
+          path: '/pencapaian',
+          label: 'Pencapaian anak',
+          icon: Icons.emoji_events_outlined,
+        ),
+        NavigationLink(
+          path: '/belajar',
+          label: 'Belajar',
+          icon: Icons.auto_stories_outlined,
+          subtitle: 'Doa, materi, dan karakter',
+        ),
+        NavigationLink(
+          path: '/kalender',
+          label: 'Agenda anak',
+          icon: Icons.calendar_month_outlined,
+        ),
+      ],
+    ),
+  );
 }

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/navigation/navigation_hubs.dart';
+import '../../../app/navigation/navigation_policy.dart';
 import '../../../app/providers.dart';
+import '../../../shared/widgets/pkg_ui.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
 import '../data/dashboard_repository.dart';
@@ -30,36 +33,34 @@ class DashboardScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final stats = ref.watch(dashboardStatsProvider);
     final activities = ref.watch(recentActivitiesProvider);
-    final session = ref.watch(authControllerProvider).session;
+    final auth = ref.watch(authControllerProvider);
+    final session = auth.session;
+    final navigation = NavigationPolicy(auth);
+    final colors = Theme.of(context).colorScheme;
+    final name = session?.displayName?.trim();
 
     return RefreshIndicator(
       onRefresh: () async {
-        ref.invalidate(dashboardStatsProvider);
-        ref.invalidate(recentActivitiesProvider);
-        await Future.wait([
-          ref.read(dashboardStatsProvider.future).catchError((_) =>
-              const DashboardStats(
-                  totalStudents: 0,
-                  presentToday: 0,
-                  absentToday: 0,
-                  lateToday: 0)),
-          ref
-              .read(recentActivitiesProvider.future)
-              .catchError((_) => <RecentActivity>[]),
-        ]);
+        try {
+          await Future.wait([
+            ref.refresh(dashboardStatsProvider.future),
+            ref.refresh(recentActivitiesProvider.future),
+          ]);
+        } catch (_) {
+          // Each section renders its provider's error with its own retry action.
+        }
       },
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+      child: LayoutBuilder(builder: (context, pane) => ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: pkgPagePadding(pane.maxWidth),
         children: [
-          Text(
-            'Halo, ${session?.username ?? 'pengguna'}',
-            style: Theme.of(context).textTheme.titleLarge,
+          PkgHero(
+            title: 'Halo, ${name != null && name.isNotEmpty ? name : session?.username ?? 'pengguna'}',
+            subtitle: 'Peran: ${session?.role ?? '-'} · ${session?.permissions.length ?? 0} izin',
           ),
-          Text(
-            'Peran: ${session?.role ?? '-'} · ${session?.permissions.length ?? 0} izin',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
+          const PkgSectionTitle('Ringkasan presensi', icon: Icons.fact_check_outlined),
+          const SizedBox(height: 12),
           stats.when(
             loading: () => const Padding(
               padding: EdgeInsets.symmetric(vertical: 40),
@@ -69,13 +70,9 @@ class DashboardScreen extends ConsumerWidget {
               message: '$e',
               onRetry: () => ref.invalidate(dashboardStatsProvider),
             ),
-            data: (d) => GridView.count(
-              crossAxisCount: MediaQuery.sizeOf(context).width > 600 ? 4 : 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: 1.4,
+            data: (d) => PkgGrid(
+              maxColumns: pane.maxWidth >= 700 ? 4 : 2,
+              minWidth: 136,
               children: [
                 StatCard(
                   label: 'Total siswa',
@@ -86,26 +83,58 @@ class DashboardScreen extends ConsumerWidget {
                   label: 'Hadir hari ini',
                   value: '${d.presentToday}',
                   icon: Icons.check_circle_outline,
-                  color: Colors.green,
+                  color: colors.primary,
                 ),
                 StatCard(
                   label: 'Tidak hadir',
                   value: '${d.absentToday}',
                   icon: Icons.cancel_outlined,
-                  color: Colors.red,
+                  color: colors.error,
                 ),
                 StatCard(
                   label: 'Terlambat',
                   value: '${d.lateToday}',
                   icon: Icons.schedule_outlined,
-                  color: Colors.orange,
+                  color: colors.tertiary,
                 ),
               ],
             ),
           ),
           const SizedBox(height: 24),
-          Text('Aktivitas terbaru',
-              style: Theme.of(context).textTheme.titleMedium),
+          const PkgSectionTitle('Pembinaan', icon: Icons.school_outlined),
+          const SizedBox(height: 12),
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                if (!navigation.canOpenAttendance)
+                  const NavigationLink(
+                    path: '/scan-qr',
+                    label: 'Scan QR presensi',
+                    icon: Icons.qr_code_scanner_outlined,
+                  ),
+                const NavigationLink(
+                  path: '/belajar',
+                  label: 'Belajar & agenda',
+                  icon: Icons.auto_stories_outlined,
+                ),
+                const NavigationLink(
+                  path: '/quran/tracer',
+                  label: 'Tracer Quran',
+                  icon: Icons.qr_code_scanner_outlined,
+                ),
+                if (navigation.isAdmin && navigation.canOpenBinaan)
+                  const NavigationLink(
+                    path: '/kelas',
+                    label: 'Binaan & Kelas',
+                    icon: Icons.class_outlined,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          const PkgSectionTitle('Aktivitas terbaru', icon: Icons.history),
           const SizedBox(height: 8),
           activities.when(
             loading: () => const Center(child: CircularProgressIndicator()),
@@ -132,7 +161,7 @@ class DashboardScreen extends ConsumerWidget {
                   ),
           ),
         ],
-      ),
+      )),
     );
   }
 }

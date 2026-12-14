@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
+import '../../../shared/widgets/schedule_focus.dart';
 import '../../../core/network/paginated.dart';
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
+import '../application/presensi_access.dart';
 import '../data/presensi_repository.dart';
 
 /// State daftar presensi: paginasi + filter tanggal/status/verifikasi.
@@ -55,13 +57,15 @@ class PresensiListState {
         loading: loading ?? this.loading,
         loadingMore: loadingMore ?? this.loadingMore,
         error: clearError ? null : (error ?? this.error),
-        tanggal: clearFilters ? null : (tanggal ?? this.tanggal),
-        status: clearFilters ? null : (status ?? this.status),
-        verified: clearFilters ? null : (verified ?? this.verified),
+        tanggal: clearFilters ? tanggal : (tanggal ?? this.tanggal),
+        status: clearFilters ? status : (status ?? this.status),
+        verified: clearFilters ? verified : (verified ?? this.verified),
       );
 }
 
 class PresensiListController extends Notifier<PresensiListState> {
+  int _requestGeneration = 0;
+
   @override
   PresensiListState build() {
     Future.microtask(refresh);
@@ -69,15 +73,21 @@ class PresensiListController extends Notifier<PresensiListState> {
   }
 
   Future<void> refresh() async {
-    state = state.copyWith(loading: true, clearError: true);
+    final generation = ++_requestGeneration;
+    state = state.copyWith(
+      loading: true,
+      loadingMore: false,
+      clearError: true,
+    );
     final result = await ref.read(presensiRepositoryProvider).list(
           page: 1,
           tanggal: state.tanggal,
           status: state.status,
           verified: state.verified,
         );
+    if (!ref.mounted || generation != _requestGeneration) return;
     if (!result.ok || result.data == null) {
-      state = state.copyWith(loading: false, error: result.error);
+      state = state.copyWith(loading: false, items: const [], error: result.error ?? 'Daftar presensi tidak tersedia.');
       return;
     }
     state = state.copyWith(
@@ -109,6 +119,7 @@ class PresensiListController extends Notifier<PresensiListState> {
 
   Future<void> loadMore() async {
     if (state.loadingMore || state.loading || !state.hasMore) return;
+    final generation = _requestGeneration;
     state = state.copyWith(loadingMore: true);
     final result = await ref.read(presensiRepositoryProvider).list(
           page: state.meta.currentPage + 1,
@@ -116,6 +127,7 @@ class PresensiListController extends Notifier<PresensiListState> {
           status: state.status,
           verified: state.verified,
         );
+    if (!ref.mounted || generation != _requestGeneration) return;
     if (!result.ok || result.data == null) {
       state = state.copyWith(loadingMore: false, error: result.error);
       return;
@@ -163,6 +175,7 @@ class PresensiScreen extends ConsumerStatefulWidget {
 
 class _PresensiScreenState extends ConsumerState<PresensiScreen> {
   final _scrollCtrl = ScrollController();
+  bool _openingManual = false;
 
   @override
   void initState() {
@@ -184,39 +197,87 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
-    if (!auth.can('view_attendance')) {
+    if (!auth.isPresensiStaff) {
       return const NoPermissionPanel(permission: 'view_attendance');
     }
 
+    return ScheduleFocus(child: Column(
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (auth.canCreateManualAttendance)
+                  FilledButton.icon(
+                    onPressed: _openingManual ? null : _openManual,
+                    icon: const Icon(Icons.edit_calendar_outlined),
+                    label: const Text('Catat Presensi'),
+                  ),
+                if (auth.canReadAttendance)
+                  OutlinedButton.icon(
+                    onPressed: () => context.push('/presensi/statistik'),
+                    icon: const Icon(Icons.insights_outlined),
+                    label: const Text('Statistik'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () => context.push('/presensi-wajah'),
+                  icon: const Icon(Icons.face_retouching_natural_outlined),
+                  label: const Text('Presensi Wajah'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (auth.canReadAttendance)
+          Expanded(child: _buildList(canManage: auth.canEditAttendance))
+        else
+          const Expanded(
+            child: NoPermissionPanel(permission: 'view_attendance'),
+          ),
+      ],
+    ));
+  }
+
+  Future<void> _openManual() async {
+    if (_openingManual ||
+        !ref.read(authControllerProvider).canCreateManualAttendance) {
+      return;
+    }
+    setState(() => _openingManual = true);
+    try {
+      final saved = await context.push<bool>('/presensi/baru');
+      if (!mounted || saved != true) return;
+      if (ref.read(authControllerProvider).canReadAttendance) {
+        await ref.read(presensiListControllerProvider.notifier).refresh();
+      }
+    } finally {
+      if (mounted) setState(() => _openingManual = false);
+    }
+  }
+
+  Widget _buildList({required bool canManage}) {
     final state = ref.watch(presensiListControllerProvider);
     final notifier = ref.read(presensiListControllerProvider.notifier);
-    final canManage = auth.can('manage_attendance');
 
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _openFilter(state, notifier),
-                  icon: Badge(
-                    isLabelVisible: state.hasFilter,
-                    child: const Icon(Icons.filter_list),
-                  ),
-                  label: Text(
-                    state.hasFilter ? 'Filter aktif' : 'Filter presensi',
-                  ),
-                ),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _openFilter(state, notifier),
+              icon: Badge(
+                isLabelVisible: state.hasFilter,
+                child: const Icon(Icons.filter_list),
               ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                tooltip: 'Statistik',
-                onPressed: () => context.push('/presensi/statistik'),
-                icon: const Icon(Icons.insights_outlined),
-              ),
-            ],
+              label: Text(state.hasFilter ? 'Filter aktif' : 'Filter presensi'),
+            ),
           ),
         ),
         AnimatedSize(
@@ -268,7 +329,7 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
         ),
         if (state.loading)
           const Expanded(child: Center(child: CircularProgressIndicator()))
-        else if (state.error != null && state.items.isEmpty)
+        else if (state.error != null && (state.items.isEmpty || !state.hasMore))
           Expanded(
             child: ErrorPanel(message: state.error!, onRetry: notifier.refresh),
           )
@@ -297,9 +358,14 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
               child: ListView.separated(
                 controller: _scrollCtrl,
                 itemCount: state.items.length + (state.hasMore ? 1 : 0),
-                separatorBuilder: (_, _) => const Divider(height: 1),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                separatorBuilder: (_, _) => const SizedBox(height: 4),
                 itemBuilder: (context, i) {
                   if (i >= state.items.length) {
+                    if (!state.loadingMore) {
+                      return TextButton(onPressed: notifier.loadMore,
+                          child: Text(state.error == null ? 'Muat lagi' : 'Gagal memuat. Coba lagi'));
+                    }
                     return const Padding(
                       padding: EdgeInsets.all(16),
                       child: Center(child: CircularProgressIndicator()),
@@ -481,8 +547,8 @@ class _PresensiTile extends StatelessWidget {
     final p = presensi;
     final verified = p.isVerified ?? false;
 
-    return ListTile(
-      leading: Icon(
+    return Card(child: ListTile(
+      leading: CircleAvatar(backgroundColor: statusColor(p.status).withValues(alpha: .12), child: Icon(
         switch (p.status) {
           'hadir' => Icons.check_circle,
           'terlambat' => Icons.schedule,
@@ -490,7 +556,7 @@ class _PresensiTile extends StatelessWidget {
           _ => Icons.cancel,
         },
         color: statusColor(p.status),
-      ),
+      )),
       title: Row(
         children: [
           Expanded(child: Text(p.siswaNama)),
@@ -502,7 +568,7 @@ class _PresensiTile extends StatelessWidget {
         ],
       ),
       subtitle: Text(
-        '${p.tanggalRingkas} · ${p.jamMasuk ?? '-'}'
+        '${canManage ? '${p.statusLabel} · ' : ''}${p.tanggalRingkas} · ${p.jamMasuk ?? '-'}'
         '${p.jamKeluar != null ? ' s.d. ${p.jamKeluar}' : ''}'
         '${p.keterangan != null && p.keterangan!.isNotEmpty ? '\n${p.keterangan}' : ''}',
       ),
@@ -531,7 +597,7 @@ class _PresensiTile extends StatelessWidget {
               visualDensity: VisualDensity.compact,
             ),
       onTap: onSiswa,
-    );
+    ));
   }
 
   /// Warna status dipakai juga oleh layar statistik.

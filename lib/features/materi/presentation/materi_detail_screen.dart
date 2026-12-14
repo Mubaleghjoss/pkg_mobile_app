@@ -4,6 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/api_config.dart';
+import '../../../shared/widgets/pkg_ui.dart';
+import '../../../shared/widgets/schedule_focus.dart';
+import '../../../app/navigation/notification_focus.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/celebration.dart';
@@ -13,12 +17,7 @@ import 'materi_screen.dart';
 import 'materi_video_player.dart';
 import 'materi_pdf_reader_screen.dart';
 
-/// Detail materi: deskripsi, lampiran PDF, dan video yang langsung diputar.
-///
-/// Video memakai `videos[].embed_url` dari backend (YouTube `/embed/{id}`,
-/// Google Drive `/preview`) dan dirender `WebViewWidget`, jadi bisa ditonton
-/// tanpa keluar aplikasi. Dokumen PDF masih disalin ke papan klip karena app
-/// belum punya pembaca PDF bawaan.
+/// PDF dan pemutar video hanya dibuka setelah tindakan pengguna.
 class MateriDetailScreen extends ConsumerStatefulWidget {
   const MateriDetailScreen({super.key, required this.id});
 
@@ -100,23 +99,21 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Materi')),
-      body: detail.when(
+      body: ScheduleFocus(child: detail.when(
+        skipLoadingOnRefresh: false,
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => ErrorPanel(
-          message: '$e'.replaceFirst('Exception: ', ''),
-          onRetry: () => ref.invalidate(materiDetailProvider(widget.id)),
-        ),
+        error: (e, _) => ListView(shrinkWrap: true, children: [
+          ErrorPanel(
+            message: 'Materi tidak tersedia. Periksa koneksi atau akses Anda.',
+            onRetry: () => ref.invalidate(materiDetailProvider(widget.id)),
+          ),
+          if (NotificationFocus.maybeOf(context) != null)
+            TextButton(onPressed: () => context.push('/notifications'), child: const Text('Buka notifikasi')),
+        ]),
         data: (m) => ListView(
-          padding: const EdgeInsets.all(16),
+          padding: pkgPagePadding(MediaQuery.sizeOf(context).width, maxWidth: 760),
           children: [
-            FadeSlideIn(
-              child: Text(
-                m.judul,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
+            PkgHero(title: m.judul, subtitle: '${m.pdfs.length} PDF • ${m.videos.length} video'),
             const SizedBox(height: 8),
             FadeSlideIn(
               index: 1,
@@ -167,7 +164,7 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
                 (p) => Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
-                    leading: const Icon(Icons.picture_as_pdf_outlined),
+                    leading: const CircleAvatar(child: Icon(Icons.picture_as_pdf_outlined)),
                     title: Text(p.name),
                     subtitle: const Text('Ketuk untuk membaca di aplikasi'),
                     trailing: const Icon(Icons.menu_book_outlined),
@@ -187,7 +184,7 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (v.embedUrl != null && v.embedUrl!.isNotEmpty)
-                        MateriVideoPlayer(embedUrl: v.embedUrl!)
+                        _VideoPreview(key: ValueKey(v.embedUrl), url: v.embedUrl!)
                       else
                         Card(
                           margin: EdgeInsets.zero,
@@ -261,9 +258,27 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
             ),
           ],
         ),
-      ),
+      )),
     );
   }
+}
+
+class _VideoPreview extends StatefulWidget {
+  const _VideoPreview({super.key, required this.url});
+  final String url;
+  @override
+  State<_VideoPreview> createState() => _VideoPreviewState();
+}
+
+class _VideoPreviewState extends State<_VideoPreview> {
+  bool _open = false;
+  @override
+  Widget build(BuildContext context) => _open
+      ? MateriVideoPlayer(embedUrl: widget.url)
+      : FilledButton.tonalIcon(
+          onPressed: () => setState(() => _open = true),
+          icon: const Icon(Icons.play_circle_outline), label: const Text('Buka pemutar video'),
+        );
 }
 
 class _SectionTitle extends StatelessWidget {

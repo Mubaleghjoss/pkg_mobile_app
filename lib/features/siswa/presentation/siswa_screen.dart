@@ -68,12 +68,13 @@ class SiswaListState {
         loadingMore: loadingMore ?? this.loadingMore,
         error: clearError ? null : (error ?? this.error),
         search: search ?? this.search,
-        status: clearFilters ? null : (status ?? this.status),
-        schoolGrade: clearFilters ? null : (schoolGrade ?? this.schoolGrade),
+        status: clearFilters ? status : (status ?? this.status),
+        schoolGrade: clearFilters ? schoolGrade : (schoolGrade ?? this.schoolGrade),
       );
 }
 
 class SiswaListController extends Notifier<SiswaListState> {
+  int _generation = 0;
   @override
   SiswaListState build() {
     Future.microtask(refresh);
@@ -81,8 +82,10 @@ class SiswaListController extends Notifier<SiswaListState> {
   }
 
   Future<void> refresh({String? search}) async {
+    final generation = ++_generation;
     state = state.copyWith(
       loading: true,
+      loadingMore: false,
       clearError: true,
       search: search ?? state.search,
     );
@@ -92,8 +95,9 @@ class SiswaListController extends Notifier<SiswaListState> {
           status: state.status,
           schoolGrade: state.schoolGrade,
         );
+    if (!ref.mounted || _generation != generation) return;
     if (!result.ok || result.data == null) {
-      state = state.copyWith(loading: false, error: result.error);
+      state = state.copyWith(loading: false, items: const [], error: result.error ?? 'Daftar siswa tidak tersedia.');
       return;
     }
     state = state.copyWith(
@@ -114,13 +118,14 @@ class SiswaListController extends Notifier<SiswaListState> {
     await refresh();
   }
 
-  Future<void> clearFilter() async {
+  Future<void> clearFilter({bool clearSearch = false}) async {
     state = state.copyWith(clearFilters: true);
-    await refresh();
+    await refresh(search: clearSearch ? '' : null);
   }
 
   Future<void> loadMore() async {
     if (state.loadingMore || state.loading || !state.hasMore) return;
+    final generation = _generation;
     state = state.copyWith(loadingMore: true);
     final result = await ref.read(siswaRepositoryProvider).list(
           page: state.meta.currentPage + 1,
@@ -128,6 +133,7 @@ class SiswaListController extends Notifier<SiswaListState> {
           status: state.status,
           schoolGrade: state.schoolGrade,
         );
+    if (!ref.mounted || _generation != generation) return;
     if (!result.ok || result.data == null) {
       state = state.copyWith(loadingMore: false, error: result.error);
       return;
@@ -275,7 +281,7 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
         ),
         if (state.loading)
           const Expanded(child: Center(child: CircularProgressIndicator()))
-        else if (state.error != null && state.items.isEmpty)
+        else if (state.error != null && (state.items.isEmpty || !state.hasMore))
           Expanded(
             child: ErrorPanel(
               message: state.error!,
@@ -295,7 +301,7 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
                   TextButton(
                     onPressed: () {
                       _searchCtrl.clear();
-                      notifier.clearFilter();
+                      notifier.clearFilter(clearSearch: true);
                     },
                     child: const Text('Bersihkan pencarian & filter'),
                   ),
@@ -310,9 +316,14 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
               child: ListView.separated(
                 controller: _scrollCtrl,
                 itemCount: state.items.length + (state.hasMore ? 1 : 0),
-                separatorBuilder: (_, _) => const Divider(height: 1),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                separatorBuilder: (_, _) => const SizedBox(height: 4),
                 itemBuilder: (context, i) {
                   if (i >= state.items.length) {
+                    if (!state.loadingMore) {
+                      return TextButton(onPressed: notifier.loadMore,
+                          child: Text(state.error == null ? 'Muat lagi' : 'Gagal memuat. Coba lagi'));
+                    }
                     return const Padding(
                       padding: EdgeInsets.all(16),
                       child: Center(child: CircularProgressIndicator()),
@@ -322,14 +333,14 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
                   // Stagger hanya untuk layar pertama supaya scroll tetap mulus.
                   return FadeSlideIn(
                     index: i < 12 ? i : 0,
-                    child: _SiswaTile(
+                    child: Card(child: _SiswaTile(
                       siswa: s,
                       canManage: canManage,
                       onTap: () => context.push('/siswa/${s.id}'),
                       onEdit: () => context.push('/siswa/${s.id}/edit'),
                       onQr: () => context.push('/siswa/${s.id}/qr'),
                       onDelete: () => _confirmDelete(s, notifier),
-                    ),
+                    )),
                   );
                 },
               ),

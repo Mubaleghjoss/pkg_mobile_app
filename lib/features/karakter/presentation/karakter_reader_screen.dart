@@ -274,10 +274,7 @@ class _HalamanSection extends StatelessWidget {
           const SizedBox(height: 14),
           FadeSlideIn(
             index: 2,
-            child: Text(
-              section.body,
-              style: theme.textTheme.bodyLarge?.copyWith(height: 1.65),
-            ),
+            child: _SectionBody(section: section),
           ),
           const SizedBox(height: 28),
           FadeSlideIn(
@@ -365,9 +362,10 @@ class _HalamanPenutup extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      Text(
-                        karakter.tipsAmal!,
-                        style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+                      _SectionBody(
+                        section: karakter.sections.firstWhere(
+                          (section) => section.title == 'Tips amal harian',
+                        ),
                       ),
                     ],
                   ),
@@ -497,4 +495,183 @@ class _TutorialStep {
   final IconData icon;
   final String title;
   final String body;
+}
+
+class _SectionBody extends StatelessWidget {
+  const _SectionBody({required this.section});
+
+  final KarakterSection section;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final penerapan = section.penerapan;
+    if (penerapan != null && !penerapan.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (penerapan.benar.isNotEmpty)
+            _PenerapanCard(
+              title: 'Perilaku Benar',
+              icon: Icons.check_circle_outline,
+              accent: const Color(0xFF1E7E45),
+              items: penerapan.benar,
+            ),
+          if (penerapan.salah.isNotEmpty)
+            _PenerapanCard(
+              title: 'Yang Perlu Dihindari',
+              icon: Icons.cancel_outlined,
+              accent: theme.colorScheme.error,
+              items: penerapan.salah,
+            ),
+          if (penerapan.dampakPositif.isNotEmpty)
+            _PenerapanCard(
+              title: 'Dampak Positif',
+              icon: Icons.auto_awesome_outlined,
+              accent: theme.colorScheme.primary,
+              items: penerapan.dampakPositif,
+            ),
+          if (penerapan.dampakNegatif.isNotEmpty)
+            _PenerapanCard(
+              title: 'Dampak Negatif',
+              icon: Icons.warning_amber_rounded,
+              accent: const Color(0xFFB45309),
+              items: penerapan.dampakNegatif,
+            ),
+          for (final entry in penerapan.lainnya.entries)
+            _PenerapanCard(
+              title: entry.key.replaceAll('_', ' '),
+              icon: Icons.checklist_outlined,
+              accent: theme.colorScheme.primary,
+              items: entry.value,
+            ),
+        ],
+      );
+    }
+
+    if (section.bullets.length > 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < section.bullets.length; i++)
+            Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 12,
+                    backgroundColor: theme.colorScheme.primaryContainer,
+                    child: Text(
+                      '${i + 1}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: theme.colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      section.bullets[i],
+                      style: theme.textTheme.bodyLarge?.copyWith(height: 1.55),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+    }
+
+    return Text(
+      section.body,
+      style: theme.textTheme.bodyLarge?.copyWith(height: 1.65),
+    );
+  }
+}
+
+class _PenerapanCard extends StatelessWidget {
+  const _PenerapanCard({
+    required this.title,
+    required this.icon,
+    required this.accent,
+    required this.items,
+  });
+
+  final String title;
+  final IconData icon;
+  final Color accent;
+  final List<String> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.32)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 20, color: accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 7),
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      item,
+                      style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

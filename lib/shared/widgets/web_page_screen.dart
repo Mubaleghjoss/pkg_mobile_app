@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/api_config.dart';
+
 /// Layar WebView in-app untuk halaman server yang belum punya endpoint API v1.
 ///
 /// Dipakai dua hal:
@@ -36,6 +38,7 @@ class _WebPageScreenState extends State<WebPageScreen> {
   @override
   void initState() {
     super.initState();
+    if (ApiConfig.usbQa) return;
     final host = Uri.tryParse(widget.url)?.host ?? '';
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -76,6 +79,9 @@ class _WebPageScreenState extends State<WebPageScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (ApiConfig.usbQa) {
+      return Scaffold(appBar: AppBar(title: const Text('Web nonaktif di USB QA')));
+    }
     return Scaffold(
       appBar: AppBar(
         title: widget.subtitle == null

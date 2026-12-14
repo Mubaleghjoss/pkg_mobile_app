@@ -3,14 +3,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../app/navigation/navigation_hubs.dart';
+import '../../../app/navigation/notification_focus.dart';
+import '../../../shared/widgets/pkg_ui.dart';
+import 'task_focus.dart';
+import 'tugas_riwayat_screen.dart';
 import '../../../app/providers.dart';
 import '../../../core/storage/session_store.dart';
-import '../../../shared/widgets/animations.dart';
-import '../../../shared/widgets/celebration.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../../shared/widgets/text_input_dialog.dart';
 import '../../auth/application/auth_controller.dart';
-import '../../gamifikasi/presentation/streak_card.dart';
+import '../../notifications/notification_center.dart';
+import '../../pencapaian_pkg/pencapaian_pkg.dart';
+import '../../pencapaian_pkg/perjalanan_pkg_card.dart';
 import '../data/tugas_pkg.dart';
 
 /// Tanggal yang sedang dilihat (default hari ini).
@@ -26,6 +31,7 @@ final tugasTanggalProvider = NotifierProvider<TugasTanggalController, DateTime>(
 );
 
 final tugasHarianProvider = FutureProvider<TugasHarian>((ref) async {
+  ref.watch(authControllerProvider.select((auth) => auth.session));
   final tanggal = ref.watch(tugasTanggalProvider);
   final result = await ref
       .watch(tugasRepositoryProvider)
@@ -58,7 +64,11 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
     final isOrtu =
         ref.read(authControllerProvider).session?.actor == AuthActor.ortu;
     // Notifikasi ditujukan ke siswa pemilik tugas, bukan ke akun pemantau.
-    if (isOrtu || data.meta.readOnly) return;
+    // Only use legacy polling when the server explicitly lacks the inbox.
+    if (isOrtu || data.meta.readOnly || !ProviderScope.containerOf(context, listen: false).exists(notificationCenterProvider) ||
+        !ref.watch(notificationCenterProvider.select((center) => center.unavailable))) {
+      return;
+    }
 
     final terverifikasi = <({int id, String nama})>[];
     for (final t in data.items) {
@@ -81,25 +91,62 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
     ref.read(verifikasiWatcherProvider).periksa(terverifikasi);
   }
 
-  Future<void> _kerjakan(TugasPkg t, TugasHarianMeta meta) async {
-    if (meta.readOnly) return;
+  Future<void> _kerjakan(TugasPkg t, TugasHarianMeta meta, [VoidCallback? done]) async {
+    final session = ref.read(authControllerProvider).session;
+    if (session == null || session.actor != AuthActor.siswa || session.isExpired ||
+        meta.readOnly || _mengirim != null || t.id <= 0 || t.sudahDikerjakan ||
+        t.blockedByWebProof || (meta.maxDate != null && meta.date != meta.maxDate)) {
+      return;
+    }
 
+    int? clicks;
+    if (t.isKlik) {
+      final target = t.targetKlik ?? 1;
+      var count = 0;
+      clicks = await showDialog<int>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            scrollable: true,
+            title: Text(t.nama),
+            content: Text('$count / $target klik'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Batal'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (count >= target) return;
+                  update(() => count++);
+                  if (count == target) Navigator.pop(context, count);
+                },
+                child: const Text('Klik'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || clicks == null) return;
+    }
     String? hasilTeks;
     if (t.isTeks) {
       hasilTeks = await _tanyaTeks(t);
       if (hasilTeks == null) return;
     }
 
+    if (!mounted || session.isExpired || !identical(ref.read(authControllerProvider).session, session)) return;
     setState(() => _mengirim = t.id);
     final result = await ref
         .read(tugasRepositoryProvider)
         .submit(
           t.id,
           hasilTeks: hasilTeks,
-          clickCount: t.isKlik ? t.targetKlik : null,
+          clickCount: clicks,
         );
     if (!mounted) return;
     setState(() => _mengirim = null);
+    if (!identical(ref.read(authControllerProvider).session, session)) return;
 
     if (!result.ok) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -109,21 +156,14 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
     }
 
     ref.invalidate(tugasHarianProvider);
+    ref.invalidate(tugasRiwayatProvider);
+    ref.invalidate(tugasRingkasanProvider);
 
-    final data = ref.read(tugasHarianProvider).value;
-    final semuaSelesai = data != null && data.meta.sisa <= 1;
-    if (semuaSelesai) {
-      await showMateriSelesaiDialog(
-        context,
-        judul: 'Semua tugas hari ini tuntas',
-        nextLabel: 'Siap',
-        poin: data.meta.poinTerkumpul + t.poin,
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('"${t.nama}" tercatat. +${t.poin} poin')),
-      );
-    }
+    ref.invalidate(pencapaianPkgProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('"${t.nama}" tercatat. Menunggu verifikasi pamong.')),
+    );
+    done?.call();
   }
 
   /// Komentar orang tua pada satu pengerjaan.
@@ -131,7 +171,9 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
   /// Backend hanya menerima ini dari token ortu (`POST
   /// /tugas-pkg/checklist/{id}/comment`), jadi tombolnya pun hanya muncul di
   /// mode ortu dan hanya untuk tugas yang sudah dikerjakan (checklist ada).
-  Future<void> _komentari(TugasPkg t) async {
+  Future<void> _komentari(TugasPkg t, [VoidCallback? done]) async {
+    final session = ref.read(authControllerProvider).session;
+    if (session == null || session.actor != AuthActor.ortu || _mengirim != null) return;
     final checklistId = t.checklist?.id;
     if (checklistId == null || checklistId <= 0) return;
 
@@ -147,12 +189,14 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
     );
     if (teks == null || teks.trim().isEmpty) return;
 
+    if (!mounted || session.isExpired || !identical(ref.read(authControllerProvider).session, session)) return;
     setState(() => _mengirim = t.id);
     final result = await ref
         .read(tugasRepositoryProvider)
         .comment(checklistId, teks);
     if (!mounted) return;
     setState(() => _mengirim = null);
+    if (!identical(ref.read(authControllerProvider).session, session)) return;
 
     if (!result.ok) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -161,8 +205,11 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
       return;
     }
     ref.invalidate(tugasHarianProvider);
+    ref.invalidate(tugasRiwayatProvider);
+    ref.invalidate(tugasRingkasanProvider);
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('Komentar terkirim')));
+    done?.call();
   }
 
   Future<String?> _tanyaTeks(TugasPkg t) async {
@@ -187,64 +234,119 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
         DateTime.tryParse(meta.minDate ?? '') ??
         now.subtract(const Duration(days: 30));
     final max = DateTime.tryParse(meta.maxDate ?? '') ?? now;
+    final last = max.isBefore(min) ? min : max;
+    final selected = DateTime.tryParse(meta.date) ?? last;
     final dipilih = await showDatePicker(
       context: context,
-      initialDate: ref.read(tugasTanggalProvider),
+      initialDate: selected.isBefore(min) ? min : selected.isAfter(last) ? last : selected,
       firstDate: min,
-      lastDate: max.isBefore(min) ? min : max,
+      lastDate: last,
     );
-    if (dipilih != null) {
+    if (mounted && dipilih != null) {
       ref.read(tugasTanggalProvider.notifier).set(dipilih);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final harian = ref.watch(tugasHarianProvider);
+    final target = NotificationFocus.maybeOf(context);
     final auth = ref.watch(authControllerProvider);
     final theme = Theme.of(context);
-    final isOrtu = auth.session?.actor == AuthActor.ortu;
+    final session = auth.session;
+    final isOrtu = session?.actor == AuthActor.ortu;
+    final perjalananSession = auth.isAuthenticated &&
+            session != null &&
+            session.actor.isGenerus
+        ? session
+        : null;
 
+    if (perjalananSession == null || perjalananSession.isExpired) return const SizedBox.shrink();
+    if (target?.type == 'task') {
+      return PopScope(
+        canPop: isOrtu,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && !isOrtu) context.go('/tugas');
+        },
+        child: TaskFocus(
+        title: 'Detail tugas', path: '/tugas', busy: _mengirim != null,
+        builder: (value, close) {
+          final (:task, :meta) = value as ({TugasPkg task, TugasHarianMeta meta});
+          return _TugasCard(
+            tugas: task,
+            readOnly: isOrtu || meta.readOnly,
+            isOrtu: isOrtu,
+            mengirim: _mengirim != null,
+            onKerjakan: () => _kerjakan(task, meta, close),
+            onKomentar: () => _komentari(task, close),
+          );
+        },
+      ));
+    }
+    final harian = ref.watch(tugasHarianProvider);
     return RefreshIndicator(
       onRefresh: () async {
-        ref.invalidate(tugasHarianProvider);
-        await ref.read(tugasHarianProvider.future);
+        try {
+          await Future.wait([
+            ref.refresh(tugasHarianProvider.future),
+            ref.refresh(pencapaianPkgProvider(perjalananSession).future),
+          ]);
+        } catch (_) {
+          // Masing-masing provider menampilkan error dan tombol coba lagi.
+        }
       },
-      child: harian.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => ErrorPanel(
-          message: '$e'.replaceFirst('Exception: ', ''),
-          onRetry: () => ref.invalidate(tugasHarianProvider),
-        ),
-        data: (data) {
-          final meta = data.meta;
-          _cekVerifikasiBaru(data);
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              // Kartu streak: pelengkap motivasi, sembunyi sendiri bila data
-              // gamifikasi belum tersedia.
-              StreakCard(judul: isOrtu ? 'Streak anak' : 'Streak harian'),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: pkgPagePadding(MediaQuery.sizeOf(context).width),
+        children: [
+          if (harian.asData?.value.meta case final summary? when !harian.isLoading)
+            PkgHero(
+              title: '${summary.selesai} dari ${summary.total} tugas diajukan',
+              subtitle: '${summary.sisa} tersisa · ${summary.poinTerkumpul} poin potensi',
+            ),
+          const SizedBox(height: 12),
+          PkgGrid(maxColumns: 2, minWidth: 340, children: [
+            PerjalananPkgCard(key: ObjectKey(perjalananSession), session: perjalananSession),
+            Column(children: [
+              const Card(child: Column(children: [
+                NavigationLink(path: '/tugas/riwayat', label: 'Riwayat tugas', icon: Icons.history_outlined),
+                NavigationLink(path: '/pencapaian', label: 'Pencapaian', icon: Icons.emoji_events_outlined),
+              ])),
               if (!isOrtu)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Card(
-                    color: theme.colorScheme.primaryContainer,
-                    child: ListTile(
-                      leading: Icon(
-                        Icons.face_retouching_natural_outlined,
-                        color: theme.colorScheme.onPrimaryContainer,
-                      ),
-                      title: const Text('Presensi wajah'),
-                      subtitle: const Text(
-                        'Scan cepat dengan GPS sesuai radius lokasi admin.',
-                      ),
-                      trailing: const Icon(Icons.arrow_forward_ios, size: 18),
-                      onTap: () => context.push('/presensi-wajah'),
-                    ),
+                Card(
+                  color: theme.colorScheme.primaryContainer,
+                  child: ListTile(
+                    textColor: theme.colorScheme.onPrimaryContainer,
+                    iconColor: theme.colorScheme.onPrimaryContainer,
+                    leading: const Icon(Icons.face_retouching_natural_outlined),
+                    title: const Text('Presensi wajah'),
+                    subtitle: const Text('Scan cepat dengan GPS sesuai radius lokasi admin.'),
+                    trailing: const Icon(Icons.arrow_forward_ios, size: 18),
+                    onTap: () => context.push('/presensi-wajah'),
                   ),
                 ),
-              FadeSlideIn(
+            ]),
+          ]),
+          ...harian.when<List<Widget>>(
+            skipLoadingOnRefresh: false,
+            loading: () => const [
+              Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ],
+            error: (e, _) => [
+              ErrorPanel(
+                message: '$e'.replaceFirst('Exception: ', ''),
+                onRetry: () => ref.invalidate(tugasHarianProvider),
+              ),
+            ],
+            data: (data) {
+              final meta = data.meta;
+              _cekVerifikasiBaru(data);
+              return [
+
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -268,13 +370,14 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
                             ),
                           ],
                         ),
-                        Text(
-                          '${meta.selesai} dari ${meta.total} tugas selesai · '
-                          '${meta.poinTerkumpul} poin',
-                          style: theme.textTheme.bodySmall,
-                        ),
+                        Text('${data.items.where((t) => t.checklist?.isVerified == true).length} terverifikasi · ${meta.selesai} diajukan'),
                         const SizedBox(height: 12),
-                        AnimatedBar(value: meta.progress),
+                        LinearProgressIndicator(
+                          value: meta.progress.clamp(0.0, 1.0), minHeight: 8,
+                          semanticsLabel: 'Progres pengajuan tugas',
+                        ),
+                        if (meta.maxDate != null && meta.maxDate != meta.date)
+                          const Text('Riwayat harian · tugas hanya dapat dikerjakan hari ini.'),
                         if (isOrtu || meta.readOnly) ...[
                           const SizedBox(height: 12),
                           Container(
@@ -289,8 +392,8 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Mode orang tua: hanya memantau. Tugas '
-                                    'dikerjakan oleh siswa.',
+                                    isOrtu ? 'Mode orang tua: hanya memantau. Tugas dikerjakan oleh siswa.'
+                                        : 'Mode baca saja.',
                                     style: theme.textTheme.bodySmall,
                                   ),
                                 ),
@@ -311,26 +414,25 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
                     message: 'Tidak ada tugas untuk tanggal ini.',
                   ),
                 ),
-              ...List.generate(data.items.length, (i) {
-                final t = data.items[i];
-                return Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: FadeSlideIn(
-                    index: i,
-                    child: _TugasCard(
-                      tugas: t,
-                      readOnly: meta.readOnly,
+              if (data.items.isNotEmpty) ...[
+                const PkgSectionTitle('Daftar tugas', icon: Icons.checklist),
+                const SizedBox(height: 12),
+                PkgGrid(maxColumns: 2, minWidth: 340, children: [
+                  for (final task in data.items)
+                    _TugasCard(
+                      tugas: task,
+                      readOnly: isOrtu || meta.readOnly || (meta.maxDate != null && meta.maxDate != meta.date),
                       isOrtu: isOrtu,
-                      mengirim: _mengirim == t.id,
-                      onKerjakan: () => _kerjakan(t, meta),
-                      onKomentar: () => _komentari(t),
+                      mengirim: _mengirim == task.id,
+                      onKerjakan: () => _kerjakan(task, meta),
+                      onKomentar: () => _komentari(task),
                     ),
-                  ),
-                );
-              }),
-            ],
-          );
-        },
+                ]),
+              ],
+              ];
+            },
+          ),
+        ],
       ),
     );
   }
@@ -395,7 +497,7 @@ class _TugasCard extends StatelessWidget {
                     selesai ? Icons.check : _ikonJenis(tugas.jenisPenyelesaian),
                     size: 18,
                     color: selesai
-                        ? Colors.white
+                        ? theme.colorScheme.onPrimary
                         : theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
@@ -429,6 +531,15 @@ class _TugasCard extends StatelessWidget {
                   ),
               ],
             ),
+            const SizedBox(height: 10),
+            if (!selesai) Text('Belum diajukan', style: theme.textTheme.labelLarge),
+            if (tugas.checklist?.notes case final notes? when terverifikasi)
+              Text('Catatan pamong: $notes'),
+            if (tugas.tanggalSelesai case final date?)
+              Text('Batas akhir: ${DateFormat('d MMM yyyy', 'id').format(date)}'),
+            if (tugas.targetTeks case final target?) Text('Target: $target'),
+            if (tugas.karakterLabel case final String label)
+              Text('Karakter Luhur: $label', style: theme.textTheme.bodySmall),
             if (tugas.deskripsi != null) ...[
               const SizedBox(height: 8),
               Text(tugas.deskripsi!, style: theme.textTheme.bodySmall),
@@ -479,7 +590,7 @@ class _TugasCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (!readOnly && !selesai && !tugas.blockedByWebProof) ...[
+            if (!readOnly && !selesai && !tugas.blockedByWebProof && tugas.id > 0) ...[
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -506,12 +617,12 @@ class _TugasCard extends StatelessWidget {
                     color: theme.colorScheme.primary,
                   ),
                   const SizedBox(width: 6),
-                  Text(
+                  Expanded(child: Text(
                     terverifikasi
                         ? 'Selesai & terverifikasi'
                         : 'Selesai, menunggu verifikasi pamong',
                     style: theme.textTheme.bodySmall,
-                  ),
+                  )),
                 ],
               ),
             ],
@@ -548,7 +659,7 @@ class _TugasCard extends StatelessWidget {
 
   static String _labelAksi(TugasPkg t) => switch (t.jenisPenyelesaian) {
     'teks' => 'Tulis & kirim',
-    'klik' => 'Tandai ${t.targetKlik ?? 1}x selesai',
+    'klik' => 'Mulai ${t.targetKlik ?? 1} klik',
     _ => 'Tandai selesai',
   };
 }

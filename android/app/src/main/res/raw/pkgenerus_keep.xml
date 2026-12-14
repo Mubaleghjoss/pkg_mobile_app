@@ -1,0 +1,2 @@
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/pkg_chat,@raw/pkg_task,@raw/pkg_success,@raw/pkg_reminder,@raw/pkg_info" />

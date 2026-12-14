@@ -2,11 +2,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/network/paginated.dart';
+import '../../auth/application/auth_controller.dart';
 import '../data/gamifikasi_models.dart';
 
 /// Ringkasan poin & level siswa yang sedang login (ortu: data anaknya).
 final gamifikasiRingkasanProvider =
     FutureProvider<GamifikasiRingkasan>((ref) async {
+  // Jangan pakai ulang ringkasan akun sebelumnya setelah sesi berganti.
+  ref.watch(authControllerProvider.select((auth) => auth.session));
   final result = await ref.watch(gamifikasiRepositoryProvider).ringkasan();
   if (!result.ok || result.data == null) {
     throw Exception(result.error ?? 'Gagal memuat ringkasan poin');

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 /// Konfigurasi endpoint backend Laravel PKGenerus.
 ///
 /// Backend TIDAK diubah: Flutter hanya konsumen API v1 (Sanctum bearer token).
@@ -9,10 +11,14 @@ class ApiConfig {
   /// Default 127.0.0.1:8010 = `php artisan serve` di laptop.
   /// Untuk emulator Android pakai 10.0.2.2 (alias host dari dalam emulator).
   /// Untuk HP fisik pakai IP LAN laptop + `artisan serve --host=0.0.0.0`.
-  static const String baseUrl = String.fromEnvironment(
+  static const usbQa = kDebugMode && bool.fromEnvironment('PKG_USB_QA');
+  static const String baseUrl = usbQa ? 'http://127.0.0.1:18760' : String.fromEnvironment(
     'PKG_API_BASE',
     defaultValue: 'http://127.0.0.1:8010',
   );
+
+  /// Skip push and production update checks for offline emulator QA only.
+  static const localQa = kDebugMode && bool.fromEnvironment('PKG_LOCAL_QA');
 
   static String get apiV1 => '$baseUrl/api/v1';
 

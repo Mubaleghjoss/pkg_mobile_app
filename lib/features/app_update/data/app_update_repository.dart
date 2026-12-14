@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -41,6 +42,20 @@ class AppUpdateRepository {
     'https://pkgenerus.my.id/download_app/apk',
   );
 
+  static const _channel = MethodChannel('pkgenerus/update');
+
+  static Future<Uri> _preferredUri() async {
+    try {
+      final abi = await _channel.invokeMethod<String>('preferredAbi');
+      if (abi == 'arm64-v8a' || abi == 'armeabi-v7a') {
+        return downloadUri.replace(queryParameters: {'abi': abi!});
+      }
+    } on Exception {
+      // Older Android host or missing plugin: use the original endpoint.
+    }
+    return downloadUri;
+  }
+
   final Dio _dio;
   SharedPreferences? _prefs;
 
@@ -50,19 +65,24 @@ class AppUpdateRepository {
   Future<PackageInfo> localInfo() => PackageInfo.fromPlatform();
 
   Future<File> downloadApk(AppRelease release, {void Function(int, int)? onProgress}) async {
-    if (!release.isValid || release.sha256 == null || release.size == null) {
+    if (!release.isValid ||
+        !_verifiedMetadata(release) ||
+        release.downloadUrl.origin != downloadUri.origin ||
+        release.downloadUrl.path != downloadUri.path) {
       throw StateError('Metadata APK tidak lengkap untuk verifikasi.');
     }
     final root = await getTemporaryDirectory();
     final dir = Directory('${root.path}/updates');
     await dir.create(recursive: true);
-    final file = File('${dir.path}/pkgenerus-${release.versionName}-${release.versionCode}.apk');
+    final file = File('${dir.path}/pkgenerus-${release.versionCode}-${release.sha256}.apk');
     if (await file.exists()) await file.delete();
     await _dio.download(
       release.downloadUrl.toString(),
       file.path,
       onReceiveProgress: onProgress,
       options: Options(
+        followRedirects: false,
+        validateStatus: (status) => status == 200,
         receiveTimeout: const Duration(minutes: 5),
         sendTimeout: const Duration(seconds: 30),
         headers: {'Accept': 'application/vnd.android.package-archive'},
@@ -81,6 +101,11 @@ class AppUpdateRepository {
     return file;
   }
 
+  static bool _verifiedMetadata(AppRelease release) =>
+      release.versionCode > 0 &&
+      (release.size ?? 0) > 0 &&
+      RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(release.sha256 ?? '');
+
   Future<AppRelease?> latest() async {
     if (testUpdate) {
       return AppRelease(
@@ -93,21 +118,28 @@ class AppUpdateRepository {
     }
     if (downloadUri.scheme != 'https') return null;
     try {
+      final uri = await _preferredUri();
       final response = await _dio.head<dynamic>(
-        downloadUri.toString(),
+        uri.toString(),
         options: Options(
           followRedirects: false,
-          validateStatus: (status) => status != null && status >= 200 && status < 400,
+          validateStatus: (status) => status == 200,
           receiveTimeout: const Duration(seconds: 10),
           sendTimeout: const Duration(seconds: 10),
         ),
       );
-      return AppRelease.fromHeaders(
+      final selected = response.headers.value('x-apk-abi');
+      if (selected != null && selected != 'universal' &&
+          selected != uri.queryParameters['abi']) {
+        return null;
+      }
+      final release = AppRelease.fromHeaders(
         contentDisposition: response.headers.value('content-disposition'),
         sha256: response.headers.value('x-apk-sha256'),
         contentLength: response.headers.value('content-length'),
-        downloadUrl: downloadUri,
+        downloadUrl: selected == 'universal' ? downloadUri : uri,
       );
+      return release != null && _verifiedMetadata(release) ? release : null;
     } catch (error) {
       debugPrint('Pemeriksaan update dilewati: $error');
       return null;

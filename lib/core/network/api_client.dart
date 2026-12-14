@@ -5,7 +5,15 @@ import '../storage/session_store.dart';
 import 'api_result.dart';
 
 /// Dipanggil ketika server menolak token (401) sehingga sesi harus dibuang.
-typedef UnauthorizedCallback = Future<void> Function();
+typedef UnauthorizedCallback = void Function();
+
+const _usedSessionKey = 'pkg.auth.usedSession';
+const _expectedSessionKey = 'pkg.auth.expectedSession';
+const _sessionExpiredMessage = 'Sesi berakhir. Silakan masuk kembali.';
+
+bool _isLoginRequest(RequestOptions request) =>
+    request.method.toUpperCase() == 'POST' &&
+    const {'/login', '/siswa/login', '/ortu/login'}.contains(request.path);
 
 /// Factory `Dio` terpusat untuk seluruh aplikasi.
 ///
@@ -13,7 +21,7 @@ typedef UnauthorizedCallback = Future<void> Function();
 /// - menyisipkan `Authorization: Bearer <token>` dari [SessionStore];
 /// - menormalkan header `Accept: application/json` (wajib agar Laravel
 ///   mengembalikan JSON, bukan redirect HTML ke halaman login);
-/// - memanggil [onUnauthorized] saat 401 supaya router bisa melempar ke login.
+/// - memanggil callback 401 hanya ketika token sesi aktif ditolak.
 class ApiClientFactory {
   ApiClientFactory({
     required SessionStore sessionStore,
@@ -33,18 +41,46 @@ class ApiClientFactory {
     this.dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          final session = await _sessionStore.read();
-          if (session != null) {
-            options.headers['Authorization'] = 'Bearer ${session.token}';
+          if (ApiConfig.usbQa) {
+            options.followRedirects = false;
+            if (options.uri.origin != ApiConfig.baseUrl) {
+              handler.reject(DioException.requestCancelled(
+                requestOptions: options,
+                reason: 'USB QA hanya mengizinkan API lokal.',
+              ));
+              return;
+            }
+          }
+          options.extra.remove(_usedSessionKey);
+          if (_isLoginRequest(options)) {
+            options.headers.removeWhere(
+              (name, _) => name.toLowerCase() == 'authorization',
+            );
+            handler.next(options);
+            return;
+          }
+          final snapshot = await _sessionStore.readSnapshot();
+          final expected = options.extra[_expectedSessionKey] as SessionSnapshot?;
+          if (expected != null && !expected.isSameSession(snapshot)) {
+            handler.reject(DioException.requestCancelled(
+              requestOptions: options,
+              reason: 'Sesi telah berubah.',
+            ));
+            return;
+          }
+          if (snapshot != null) {
+            options.headers['Authorization'] = 'Bearer ${snapshot.session.token}';
+            options.extra[_usedSessionKey] = snapshot;
           }
           handler.next(options);
         },
         onResponse: (response, handler) async {
-          if (response.statusCode == 401) {
-            await _sessionStore.clear();
-            await _onUnauthorized?.call();
-          }
+          await _handleUnauthorized(response);
           handler.next(response);
+        },
+        onError: (error, handler) async {
+          await _handleUnauthorized(error.response);
+          handler.next(error);
         },
       ),
     );
@@ -53,6 +89,24 @@ class ApiClientFactory {
   final SessionStore _sessionStore;
   final UnauthorizedCallback? _onUnauthorized;
   final Dio dio;
+
+  static SessionSnapshot? sessionUsedBy(Response<dynamic> response) =>
+      response.requestOptions.extra[_usedSessionKey] as SessionSnapshot?;
+
+  /// Pakai hanya bila endpoint bergantung pada aktor sesi yang telah dibaca.
+  static Options requireSession(SessionSnapshot expected) =>
+      Options(extra: {_expectedSessionKey: expected});
+
+  Future<void> _handleUnauthorized(Response<dynamic>? response) async {
+    if (response == null || response.statusCode != 401) return;
+    final snapshot = sessionUsedBy(response);
+    if (snapshot == null) return;
+    try {
+      await _sessionStore.clearIfCurrent(snapshot, onCleared: _onUnauthorized);
+    } catch (_) {
+      // Tetap teruskan respons asli bila callback gagal (mis. provider dispose).
+    }
+  }
 }
 
 /// Helper konversi `Response`/`DioException` menjadi [ApiResult].
@@ -71,7 +125,7 @@ class ApiResponseMapper {
     }
 
     return ApiResult.failure(
-      _messageOf(map, status),
+      _messageOf(map, status, response.requestOptions),
       statusCode: status,
       fieldErrors: _fieldErrorsOf(map),
     );
@@ -94,8 +148,17 @@ class ApiResponseMapper {
     return ApiResult.failure('$error');
   }
 
-  static String _messageOf(Map<String, dynamic> map, int status) {
-    if (status == 401) return 'NIS atau kata sandi salah.';
+  static String _messageOf(
+    Map<String, dynamic> map,
+    int status,
+    RequestOptions request,
+  ) {
+    if (status == 401) {
+      if (!_isLoginRequest(request)) return _sessionExpiredMessage;
+      return request.path == '/siswa/login'
+          ? 'NIS atau kata sandi salah.'
+          : 'Username atau kata sandi salah.';
+    }
 
     if (status == 422) {
       final errors = _fieldErrorsOf(map);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pkgenerus_app/core/network/api_client.dart';
@@ -8,7 +10,7 @@ import 'package:pkgenerus_app/features/auth/data/auth_repository.dart';
 class _StubAdapter implements HttpClientAdapter {
   _StubAdapter(this.handler);
 
-  final ResponseBody Function(RequestOptions options) handler;
+  final FutureOr<ResponseBody> Function(RequestOptions options) handler;
   final List<RequestOptions> requests = [];
 
   @override
@@ -37,7 +39,7 @@ void main() {
   late MemorySessionStore store;
 
   ({Dio dio, _StubAdapter adapter}) build(
-    ResponseBody Function(RequestOptions options) handler, {
+    FutureOr<ResponseBody> Function(RequestOptions options) handler, {
     UnauthorizedCallback? onUnauthorized,
   }) {
     final adapter = _StubAdapter(handler);
@@ -107,7 +109,7 @@ void main() {
     var called = false;
     final env = build(
       (_) => _json('{"message":"Unauthenticated."}', 401),
-      onUnauthorized: () async => called = true,
+      onUnauthorized: () => called = true,
     );
 
     final response = await env.dio.get<dynamic>('/me');
@@ -115,6 +117,204 @@ void main() {
     expect(response.statusCode, 401);
     expect(called, isTrue);
     expect(await store.read(), isNull);
+  });
+
+  const existing = AuthSession(
+    token: 'same-token',
+    expiresAt: null,
+    username: 'active',
+    role: 'admin',
+    permissions: [],
+  );
+
+  test('401 login tiap aktor tidak mengirim bearer atau membuang sesi', () async {
+    await store.write(existing);
+    var callbacks = 0;
+    final env = build(
+      (_) => _json('{}', 401),
+      onUnauthorized: () => callbacks++,
+    );
+    env.dio.options.headers['Authorization'] = 'Bearer must-not-be-sent';
+    final repo = AuthRepository(dio: env.dio, sessionStore: store);
+
+    final staff = await repo.login(username: 'staff', password: 'wrong');
+    final siswa = await repo.loginSiswa(nis: '123', password: 'wrong');
+    final ortu = await repo.loginOrtu(username: 'ortu', password: 'wrong');
+
+    expect(staff.error, 'Username atau kata sandi salah.');
+    expect(siswa.error, 'NIS atau kata sandi salah.');
+    expect(ortu.error, 'Username atau kata sandi salah.');
+    expect(env.adapter.requests.map((r) => r.path), [
+      '/login', '/siswa/login', '/ortu/login',
+    ]);
+    for (final request in env.adapter.requests) {
+      expect(request.headers.keys.map((k) => k.toLowerCase()),
+          isNot(contains('authorization')));
+    }
+    expect(callbacks, 0);
+    expect(await store.read(), same(existing));
+  });
+
+  test('401 request tanpa sesi tidak memicu callback', () async {
+    var callbacks = 0;
+    final env = build(
+      (_) => _json('{}', 401),
+      onUnauthorized: () => callbacks++,
+    );
+    final response = await env.dio.get<dynamic>('/me');
+    expect(response.statusCode, 401);
+    expect(callbacks, 0);
+  });
+
+  test('401 lama tidak menghapus login baru walau token identik', () async {
+    await store.write(existing);
+    final sent = Completer<void>();
+    final rejected = Completer<ResponseBody>();
+    var callbacks = 0;
+    final env = build((options) {
+      if (options.path == '/login') {
+        return _json('{"token":"same-token","user":{"username":"new"}}', 200);
+      }
+      sent.complete();
+      return rejected.future;
+    }, onUnauthorized: () => callbacks++);
+    final repo = AuthRepository(dio: env.dio, sessionStore: store);
+    final oldRequest = env.dio.get<dynamic>('/me');
+    await sent.future;
+    final login = await repo.login(username: 'new', password: 'correct');
+    rejected.complete(_json('{}', 401));
+
+    expect(login.ok, isTrue);
+    expect((await oldRequest).statusCode, 401);
+    expect(callbacks, 0);
+    expect(await store.read(), same(login.data));
+  });
+
+  test('401 serentak untuk sesi yang sama hanya memicu satu callback', () async {
+    await store.write(existing);
+    final sent = Completer<void>();
+    final rejected = Completer<void>();
+    var requests = 0;
+    var callbacks = 0;
+    final env = build((_) async {
+      if (++requests == 2) sent.complete();
+      await rejected.future;
+      return _json('{}', 401);
+    }, onUnauthorized: () => callbacks++);
+    final first = env.dio.get<dynamic>('/me');
+    final second = env.dio.get<dynamic>('/siswa');
+    await sent.future;
+    rejected.complete();
+
+    expect((await first).statusCode, 401);
+    expect((await second).statusCode, 401);
+    expect(callbacks, 1);
+    expect(await store.read(), isNull);
+  });
+
+  test('401 tetap membuang sesi yang hanya diperbarui profilnya', () async {
+    await store.write(existing);
+    final sent = Completer<void>();
+    final rejected = Completer<ResponseBody>();
+    final env = build((options) {
+      if (options.path == '/me') {
+        return _json('{"user":{"username":"updated-profile"}}', 200);
+      }
+      sent.complete();
+      return rejected.future;
+    });
+    final repo = AuthRepository(dio: env.dio, sessionStore: store);
+    final request = env.dio.get<dynamic>('/siswa');
+    await sent.future;
+    final profile = await repo.me();
+    rejected.complete(_json('{}', 401));
+
+    expect(profile.data?.username, 'updated-profile');
+    expect((await request).statusCode, 401);
+    expect(await store.read(), isNull);
+  });
+
+  test('profil lama tidak menimpa sesi baru', () async {
+    await store.write(existing);
+    final sent = Completer<void>();
+    final stale = Completer<ResponseBody>();
+    final env = build((_) {
+      sent.complete();
+      return stale.future;
+    });
+    final repo = AuthRepository(dio: env.dio, sessionStore: store);
+    final profile = repo.me();
+    await sent.future;
+    final newer = existing.copyWith(token: 'new-token');
+    await store.write(newer);
+    stale.complete(_json('{"user":{"username":"stale-profile"}}', 200));
+
+    expect((await profile).ok, isFalse);
+    expect(await store.read(), same(newer));
+  });
+
+  test('401 token lama tidak menghapus hasil refresh', () async {
+    await store.write(existing);
+    final sent = Completer<void>();
+    final rejected = Completer<ResponseBody>();
+    var callbacks = 0;
+    final env = build((options) {
+      if (options.path == '/refresh') return _json('{"token":"rotated"}', 200);
+      sent.complete();
+      return rejected.future;
+    }, onUnauthorized: () => callbacks++);
+    final repo = AuthRepository(dio: env.dio, sessionStore: store);
+    final oldRequest = env.dio.get<dynamic>('/siswa');
+    await sent.future;
+    final refreshed = await repo.refresh();
+    rejected.complete(_json('{}', 401));
+
+    expect(refreshed.data?.token, 'rotated');
+    expect((await oldRequest).statusCode, 401);
+    expect(callbacks, 0);
+    expect(await store.read(), same(refreshed.data));
+  });
+
+  test('401 membuang sesi juga bila Dio melempar badResponse', () async {
+    await store.write(existing);
+    var callbacks = 0;
+    final env = build((_) => _json('{}', 401), onUnauthorized: () => callbacks++);
+
+    await expectLater(
+      env.dio.get<dynamic>('/me', options: Options(validateStatus: (_) => false)),
+      throwsA(isA<DioException>()),
+    );
+    expect(callbacks, 1);
+    expect(await store.read(), isNull);
+  });
+
+  test('logout ortu yang terlambat tidak membuang sesi pengganti', () async {
+    const parent = AuthSession(
+      token: 'ortu-token',
+      expiresAt: null,
+      username: 'parent',
+      role: 'ortu',
+      permissions: [],
+      actor: AuthActor.ortu,
+    );
+    await store.write(parent);
+    final sent = Completer<void>();
+    final oldLogout = Completer<ResponseBody>();
+    final env = build((_) {
+      sent.complete();
+      return oldLogout.future;
+    });
+    final repo = AuthRepository(dio: env.dio, sessionStore: store);
+    final logout = repo.logout();
+    await sent.future;
+    await store.write(existing);
+    oldLogout.complete(_json('{}', 200));
+    await logout;
+
+    final request = env.adapter.requests.single;
+    expect(request.path, '/siswa-account/logout');
+    expect(request.headers['Authorization'], 'Bearer ortu-token');
+    expect(await store.read(), same(existing));
   });
 
   test('HTTP 422 dipetakan menjadi fieldErrors tanpa exception', () async {

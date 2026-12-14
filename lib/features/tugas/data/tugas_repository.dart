@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_result.dart';
 import '../../../core/network/paginated.dart';
+import '../../../core/storage/session_store.dart';
 import 'tugas_pkg.dart';
 
 /// Akses Tugas PKG untuk akun siswa & orang tua.
@@ -10,7 +11,10 @@ import 'tugas_pkg.dart';
 /// Token siswa boleh submit; token ortu hanya boleh melihat dan berkomentar
 /// (backend menegakkan lewat ability token, app hanya menyesuaikan UI).
 class TugasRepository {
-  TugasRepository(this._dio);
+  TugasRepository(this._dio, {SessionSnapshot? snapshot}) : _snapshot = snapshot;
+
+  final SessionSnapshot? _snapshot;
+  Options? get _readOptions => _snapshot == null ? null : ApiClientFactory.requireSession(_snapshot);
 
   final Dio _dio;
 
@@ -20,10 +24,11 @@ class TugasRepository {
       final mapped = ApiResponseMapper.map(
         await _dio.get<dynamic>(
           '/tugas-pkg',
+          options: _readOptions,
           queryParameters: {'date': ?date},
         ),
       );
-      if (!mapped.ok) {
+      if (!mapped.ok || (_snapshot != null && mapped.data?['success'] != true)) {
         return ApiResult.failure(
           mapped.error ?? 'Gagal memuat tugas',
           statusCode: mapped.statusCode,
@@ -63,13 +68,13 @@ class TugasRepository {
   }) async {
     try {
       final mapped = ApiResponseMapper.map(
-        await _dio.get<dynamic>('/tugas-pkg/history', queryParameters: {
+        await _dio.get<dynamic>('/tugas-pkg/history', options: _readOptions, queryParameters: {
           'page': page,
           'per_page': perPage,
           if (onlyUnverified) 'only_unverified': 1,
         }),
       );
-      if (!mapped.ok) {
+      if (!mapped.ok || (_snapshot != null && mapped.data?['success'] != true)) {
         return ApiResult.failure(
           mapped.error ?? 'Gagal memuat riwayat tugas',
           statusCode: mapped.statusCode,

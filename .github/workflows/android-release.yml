@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       artifact_name: ${{ steps.metadata.outputs.artifact_name }}
+      apk_name: ${{ steps.metadata.outputs.apk_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -43,6 +44,26 @@ jobs:
         with:
           channel: stable
           cache: true
+
+      - name: Require Android Firebase client configuration for push notifications
+        env:
+          FIREBASE_ANDROID_JSON: ${{ secrets.FIREBASE_ANDROID_JSON }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = 'android/app/google-services.json';
+          const raw = process.env.FIREBASE_ANDROID_JSON || (fs.existsSync(path) && fs.readFileSync(path, 'utf8'));
+          if (!raw) throw Error('Configure FIREBASE_ANDROID_JSON with the Android client google-services.json');
+          let config;
+          try { config = JSON.parse(raw); } catch { throw Error('Invalid Android Firebase client JSON'); }
+          if (config?.private_key || !config?.project_info?.project_id ||
+              !config.client?.some(c => c.client_info?.android_client_info?.package_name === 'id.pkgenerus.pkgenerus_app')) {
+            throw Error('Expected Firebase Android client for PKGenerus, never a service account');
+          }
+          fs.writeFileSync(path, raw, {mode: 0o600});
+          NODE
 
       - name: Validate signing secrets and create temporary signing files
         id: signing
@@ -114,36 +135,14 @@ jobs:
       - name: Test
         run: flutter test
 
-      - name: Build signed release APK
-        run: flutter build apk --release --dart-define=PKG_API_BASE=https://pkgenerus.my.id
-
-      - name: Verify and name APK
-        shell: bash
-        env:
-          APK_NAME: ${{ steps.metadata.outputs.apk_name }}
-        run: |
-          set -euo pipefail
-          source_apk=build/app/outputs/flutter-apk/app-release.apk
-          [[ -s "$source_apk" ]] || { echo '::error::Release APK was not produced.'; exit 1; }
-          build_tools="$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          [[ -x "$build_tools/apksigner" && -x "$build_tools/aapt" ]] || {
-            echo '::error::Android APK verification tools were not found.'; exit 1;
-          }
-          "$build_tools/apksigner" verify --verbose --print-certs "$source_apk"
-          badging="$("$build_tools/aapt" dump badging "$source_apk")"
-          grep -Fq "package: name='${PACKAGE_ID}'" <<< "$badging" || {
-            echo '::error::APK applicationId does not match the expected package.'; exit 1;
-          }
-          mkdir -p dist
-          cp "$source_apk" "dist/$APK_NAME"
-          unzip -tqq "dist/$APK_NAME"
-          sha256sum "dist/$APK_NAME" > "dist/$APK_NAME.sha256"
+      - name: Build and verify universal and ARM releases
+        run: bash tool/release-apks.sh "${{ steps.metadata.outputs.apk_name }}"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.metadata.outputs.artifact_name }}
-          path: dist/*
+          path: dist/
           if-no-files-found: error
           retention-days: 30
 
@@ -159,6 +158,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Download verified build artifact
         uses: actions/download-artifact@v4
         with:
@@ -195,60 +197,25 @@ jobs:
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
         run: |
           set -euo pipefail
-          echo "Downloaded artifact contents:"
-          find dist -type f -printf '%p (%s bytes)\n' | sort
-
-          mapfile -d '' apk_candidates < <(
-            find dist -type f -name '*.apk' -print0
-          )
-
-          if (( ${#apk_candidates[@]} == 0 )); then
-            echo "No APK found in dist/" >&2
-            exit 1
-          fi
-
-          if (( ${#apk_candidates[@]} > 1 )); then
-            printf 'Multiple APK files found in dist:\n' >&2
-            printf ' - %s\n' "${apk_candidates[@]}" >&2
-            exit 1
-          fi
-
-          apk="${apk_candidates[0]}"
-
-          if [[ ! -s "$apk" ]]; then
-            echo "APK is empty: $apk" >&2
-            exit 1
-          fi
-
-          APK_NAME="${apk##*/}"
-          checksum="$(sha256sum "$apk" | awk '{print $1}')"
-          size="$(stat -c '%s' "$apk")"
+          APK_NAME='${{ needs.build.outputs.apk_name }}'
+          [[ $APK_NAME =~ ^pkgenerus-[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*\.apk$ ]]
+          for abi in . arm64-v8a armeabi-v7a; do
+            apk=dist/$abi/$APK_NAME
+            [[ -s $apk && $(stat -c '%s' "$apk") == "$(<"$apk.size")" ]]
+            [[ $(sha256sum "$apk" | cut -d' ' -f1) == "$(<"$apk.sha256")" ]]
+          done
           remote_dir='/var/www/pkgenerus.my.id/shared/storage/app/private/app-releases'
-          remote_tmp=".${APK_NAME}.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}.tmp"
+          remote_tmp=".upload-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          host="$DEPLOY_USER@$DEPLOY_HOST"
           ssh_opts=(-i "$RUNNER_TEMP/ssh/deploy_key" -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/ssh/known_hosts")
           scp_opts=(-i "$RUNNER_TEMP/ssh/deploy_key" -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/ssh/known_hosts")
+          ssh "${ssh_opts[@]}" "$host" mkdir -m 700 "$remote_dir/$remote_tmp"
           cleanup_remote_tmp() {
-            printf '%s\n' 'rm -f -- "$1/$2"' | ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" sh -s -- "$remote_dir" "$remote_tmp" || true
+            ssh "${ssh_opts[@]}" "$host" rm -rf -- "$remote_dir/$remote_tmp" || true
           }
           trap cleanup_remote_tmp EXIT
-          scp "${scp_opts[@]}" -- "$apk" "$DEPLOY_USER@$DEPLOY_HOST:$remote_dir/$remote_tmp"
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" sh -s -- "$remote_dir" "$remote_tmp" "$APK_NAME" "$size" "$checksum" <<'REMOTE'
-          set -eu
-          dir=$1 tmp=$2 final=$3 expected_size=$4 expected_hash=$5
-          tmp_path="$dir/$tmp"; final_path="$dir/$final"
-          test -f "$tmp_path"
-          actual_size=$(wc -c < "$tmp_path" | tr -d ' ')
-          test "$actual_size" = "$expected_size"
-          actual_hash=$(sha256sum "$tmp_path" | awk '{print $1}')
-          test "$actual_hash" = "$expected_hash"
-          unzip -tqq "$tmp_path"
-          if test -f "$final_path"; then
-            stamp=$(date -u +%Y%m%dT%H%M%SZ)
-            cp -p -- "$final_path" "$final_path.backup-$stamp"
-          fi
-          mv -f -- "$tmp_path" "$final_path"
-          REMOTE
-          trap - EXIT
+          scp "${scp_opts[@]}" -r -- dist/* "$host:$remote_dir/$remote_tmp/"
+          ssh "${ssh_opts[@]}" "$host" bash -s -- "$remote_dir" "$remote_tmp" "$APK_NAME" < tool/publish-apks.sh
 
       - name: Remove temporary SSH files
         if: always()

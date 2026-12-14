@@ -19,7 +19,8 @@ Laravel melalui `/api/v1` dengan autentikasi Sanctum bearer token.
 
 ## Fitur yang sudah berjalan
 
-- Autentikasi 3 aktor + refresh token proaktif, satu sumber state (`AuthController`)
+- Autentikasi 3 aktor dan validasi sesi tersimpan (`AuthController`); refresh token
+  tersedia di repository, tetapi tidak dijalankan otomatis.
 - Dashboard per aktor, presensi (statistik + scanner QR), materi & folder materi
 - Tugas PKG (daftar, detail, riwayat, komentar), Quran (progres + barcode sheet)
 - Binaan pamong & kelas sekolah (`/binaan-pamong`, `/kelas-sekolah`)
@@ -120,7 +121,18 @@ Kredensial produksi tidak disimpan di repo ini.
 
 ## Catatan keamanan
 
-- Token disimpan lewat `flutter_secure_storage`, tidak pernah di plain prefs.
+- Token baru hanya dipersist lewat `flutter_secure_storage`. Jika operasi secure
+  storage gagal, sesi saat ini hanya digunakan dari memori proses; sesi tersebut
+  tidak bisa dipulihkan setelah proses berakhir.
+- Versi lama dapat meninggalkan token plaintext di SharedPreferences dengan key
+  `pkg_auth_session_v1`. Versi ini tidak membaca, menyalin, atau menghapus key
+  lama itu. Pembersihan key harus dilakukan secara eksplisit dengan persetujuan
+  pengguna (jangan hapus seluruh data aplikasi tanpa izin); cabut token lama di
+  server bila masih aktif.
+- Jika penghapusan token di secure storage gagal, logout tetap membersihkan
+  sesi dalam proses aktif, tetapi salinan terenkripsi bisa tersisa di perangkat.
+  Jika pencabutan server juga gagal, token tersebut masih berpotensi dipulihkan
+  setelah restart; cabut token di server atau lakukan pembersihan dengan izin.
 - Tidak ada API key/secret di dalam repo. Konfigurasi runtime lewat `dart-define`.
 - Backend tetap penentu otorisasi; menu yang tidak diizinkan menampilkan alasan
   penolakan dari server, bukan asumsi klien.

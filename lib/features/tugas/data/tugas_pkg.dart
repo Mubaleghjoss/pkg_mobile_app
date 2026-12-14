@@ -6,7 +6,9 @@ class TugasPkg {
   const TugasPkg({
     required this.id,
     required this.nama,
+    this.karakterLabel,
     this.deskripsi,
+    this.tanggalSelesai,
     this.kategori,
     this.kategoriLabel,
     this.poin = 0,
@@ -23,7 +25,9 @@ class TugasPkg {
 
   final int id;
   final String nama;
+  final String? karakterLabel;
   final String? deskripsi;
+  final DateTime? tanggalSelesai;
   final String? kategori;
   final String? kategoriLabel;
   final int poin;
@@ -53,7 +57,7 @@ class TugasPkg {
   /// Backend menolak submit dari mobile bila `proof_requirement` =
   /// `required_any` (bukti foto/voice wajib, hanya bisa lewat web). Field
   /// `proof_via_web_only` sudah dihitung backend, jadi cukup dipakai apa adanya.
-  bool get blockedByWebProof => proofViaWebOnly;
+  bool get blockedByWebProof => proofViaWebOnly || proofRequirement == 'required_any';
 
   static String? _str(Object? v) {
     if (v == null) return null;
@@ -62,9 +66,11 @@ class TugasPkg {
   }
 
   factory TugasPkg.fromJson(Map<String, dynamic> json) => TugasPkg(
-        id: (json['id'] as num?)?.toInt() ?? 0,
+        id: int.tryParse('${json['id']}') ?? 0,
         nama: '${json['nama'] ?? ''}',
+        karakterLabel: _str(json['karakter_luhur_label']),
         deskripsi: _str(json['deskripsi']),
+        tanggalSelesai: DateTime.tryParse('${json['tanggal_selesai']}'),
         kategori: _str(json['kategori']),
         kategoriLabel: _str(json['kategori_label']),
         poin: (json['poin'] as num?)?.toInt() ?? 0,
@@ -95,6 +101,7 @@ class TugasChecklist {
     this.hasilTeks,
     this.studentNote,
     this.isVerified = false,
+    this.verificationReversed = false,
     this.verifiedAt,
     this.verifiedBy,
     this.notes,
@@ -112,6 +119,7 @@ class TugasChecklist {
   final String? hasilTeks;
   final String? studentNote;
   final bool isVerified;
+  final bool verificationReversed;
   final DateTime? verifiedAt;
   final String? verifiedBy;
 
@@ -123,7 +131,7 @@ class TugasChecklist {
   final List<OrtuKomentar> komentarOrtu;
 
   factory TugasChecklist.fromJson(Map<String, dynamic> json) => TugasChecklist(
-        id: (json['id'] as num?)?.toInt() ?? 0,
+        id: int.tryParse('${json['id']}') ?? 0,
         karakterId: (json['karakter_id'] as num?)?.toInt() ?? 0,
         karakterNama: '${json['karakter_nama'] ?? ''}',
         kategori: json['kategori'] as String?,
@@ -132,6 +140,7 @@ class TugasChecklist {
         hasilTeks: TugasPkg._str(json['hasil_teks']),
         studentNote: TugasPkg._str(json['student_note']),
         isVerified: json['is_verified'] == true,
+        verificationReversed: json['verification_reversed'] == true,
         verifiedAt: DateTime.tryParse('${json['verified_at']}')?.toLocal(),
         verifiedBy: json['verified_by'] as String?,
         notes: TugasPkg._str(json['notes']),
@@ -152,7 +161,7 @@ class OrtuKomentar {
   final DateTime? createdAt;
 
   factory OrtuKomentar.fromJson(Map<String, dynamic> json) => OrtuKomentar(
-        id: (json['id'] as num?)?.toInt() ?? 0,
+        id: int.tryParse('${json['id']}') ?? 0,
         comment: '${json['comment'] ?? ''}',
         createdAt: DateTime.tryParse('${json['created_at']}')?.toLocal(),
       );
@@ -182,7 +191,7 @@ class TugasHarianMeta {
   final int sisa;
   final int poinTerkumpul;
 
-  /// True untuk token ortu: hanya boleh melihat, tidak mengerjakan.
+  /// Batasan dari server (mis. alumni). Peran orang tua dicek terpisah.
   final bool readOnly;
 
   double get progress => total == 0 ? 0 : selesai / total;

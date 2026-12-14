@@ -57,17 +57,27 @@ class AuthController extends Notifier<AuthState> {
 
   /// Dipanggil saat start: pakai token tersimpan, verifikasi ke `/me`.
   Future<void> restoreSession() async {
+    final initialState = state;
+    if (initialState.submitting) return;
     final repo = ref.read(authRepositoryProvider);
-    final stored = await repo.restore();
-    if (stored == null || stored.isExpired) {
-      if (stored != null) await repo.logout();
+    final snapshot = await repo.restoreSnapshot();
+    if (!identical(state, initialState)) return;
+    if (snapshot == null || snapshot.session.isExpired) {
+      if (snapshot != null) await repo.logout(expected: snapshot);
+      if (await repo.restore() != null || !identical(state, initialState)) return;
       state = const AuthState(status: AuthStatus.unauthenticated);
       return;
     }
 
+    final stored = snapshot.session;
     // Endpoint verifikasi berbeda: token siswa/ortu ditolak oleh `/me` staff.
-    final result =
-        stored.actor.isGenerus ? await repo.meGenerus() : await repo.me();
+    final result = stored.actor.isGenerus
+        ? await repo.meGenerus(expected: snapshot)
+        : await repo.me(expected: snapshot);
+    final current = await repo.restoreSnapshot();
+    if (!identical(state, initialState) || !snapshot.isSameSession(current)) {
+      return;
+    }
     if (result.ok && result.data != null) {
       state = AuthState(
         status: AuthStatus.authenticated,
@@ -76,10 +86,8 @@ class AuthController extends Notifier<AuthState> {
       return;
     }
 
-    // Token ditolak/putus jaringan. Bila 401 token sudah dibuang interceptor.
+    // Offline: tetap izinkan masuk hanya jika sesi tersimpan masih aktif.
     if (result.isNetworkError) {
-      // Offline: tetap izinkan masuk dengan sesi tersimpan; layar akan
-      // menampilkan error per-request.
       state = AuthState(status: AuthStatus.authenticated, session: stored);
       return;
     }
@@ -124,22 +132,62 @@ class AuthController extends Notifier<AuthState> {
     return _finishLogin(result);
   }
 
-  bool _finishLogin(ApiResult<AuthSession> result) {
-    if (result.ok && result.data != null) {
-      state = AuthState(status: AuthStatus.authenticated, session: result.data);
+  Future<bool> _finishLogin(ApiResult<AuthSession> result) async {
+    final session = result.data;
+    if (result.ok && session != null) {
+      final previous = state;
+      final current = await ref.read(authRepositoryProvider).restore();
+      if (!identical(current, session) || !identical(state, previous)) {
+        return false;
+      }
+      state = AuthState(status: AuthStatus.authenticated, session: session);
       return true;
     }
 
+    // Kredensial login yang salah tidak membatalkan sesi yang sudah valid.
     state = AuthState(
-      status: AuthStatus.unauthenticated,
+      status: state.isAuthenticated
+          ? AuthStatus.authenticated
+          : AuthStatus.unauthenticated,
+      session: state.session,
       error: result.error ?? 'Login gagal',
     );
     return false;
   }
 
+  void onRotated(AuthSession previous, AuthSession next) {
+    if (state.isAuthenticated && identical(state.session, previous)) {
+      state = state.copyWith(session: next);
+    }
+  }
+
   Future<void> logout() async {
-    await ref.read(authRepositoryProvider).logout();
-    state = const AuthState(status: AuthStatus.unauthenticated);
+    final session = state.session;
+    if (session == null) return;
+    final repo = ref.read(authRepositoryProvider);
+    final snapshot = await repo.restoreSnapshot();
+    // The store may already contain a new login not yet reflected in the UI.
+    if (!identical(state.session, session) ||
+        (snapshot != null && !identical(snapshot.session, session))) {
+      return;
+    }
+    if (snapshot != null) {
+      try {
+        await ref.read(fcmPushServiceProvider).revokeCurrentToken(snapshot);
+      } catch (_) {
+        // Push cleanup is best effort; do not block logout if it fails.
+      }
+      await repo.logout(expected: snapshot);
+    }
+    if (await repo.restoreSnapshot() != null ||
+        !identical(state.session, session) ||
+        state.status == AuthStatus.unauthenticated) {
+      return;
+    }
+    state = AuthState(
+      status: AuthStatus.unauthenticated,
+      submitting: state.submitting,
+    );
   }
 
   /// Dipanggil interceptor ketika server membalas 401.

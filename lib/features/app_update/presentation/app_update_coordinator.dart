@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../../core/api_config.dart';
 import '../data/app_update_repository.dart';
 import '../domain/app_release.dart';
 
@@ -40,7 +41,7 @@ class _AppUpdateCoordinatorState extends State<AppUpdateCoordinator>
   }
 
   Future<void> _check() async {
-    if (!mounted || _checking || _dialogOpen) return;
+    if (ApiConfig.usbQa || ApiConfig.localQa || !mounted || _checking || _dialogOpen) return;
     _checking = true;
     try {
       final info = await _repository.localInfo();

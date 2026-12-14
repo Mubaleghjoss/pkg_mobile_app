@@ -20,6 +20,7 @@ class MateriRepository {
     String? search,
     int? folderId,
     String? bulan,
+    String? group,
   }) async {
     try {
       final mapped = ApiResponseMapper.map(
@@ -29,6 +30,7 @@ class MateriRepository {
           if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
           'folder_id': ?folderId,
           'bulan': ?bulan,
+          'group': ?group,
         }),
       );
       if (!mapped.ok) {

@@ -5,7 +5,9 @@ import 'package:intl/intl.dart';
 import '../../../app/providers.dart';
 import '../../../core/network/paginated.dart';
 import '../../../core/storage/session_store.dart';
-import '../../../shared/widgets/animations.dart';
+import '../../../app/navigation/notification_focus.dart';
+import '../../../shared/widgets/pkg_ui.dart';
+import 'task_focus.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
 import '../data/tugas_pkg.dart';
@@ -38,6 +40,7 @@ final tugasRiwayatHalamanProvider =
 
 final tugasRiwayatProvider =
     FutureProvider<Paginated<TugasChecklist>>((ref) async {
+  ref.watch(authControllerProvider.select((auth) => auth.session));
   final onlyUnverified = ref.watch(tugasRiwayatFilterProvider);
   final page = ref.watch(tugasRiwayatHalamanProvider);
   final result = await ref.watch(tugasRepositoryProvider).history(
@@ -53,6 +56,7 @@ final tugasRiwayatProvider =
 
 final tugasRingkasanProvider =
     FutureProvider<Map<String, dynamic>>((ref) async {
+  ref.watch(authControllerProvider.select((auth) => auth.session));
   final result = await ref.watch(tugasRepositoryProvider).summary();
   if (!result.ok || result.data == null) {
     throw Exception(result.error ?? 'Gagal memuat ringkasan tugas');
@@ -71,8 +75,22 @@ class TugasRiwayatScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isOrtu =
-        ref.watch(authControllerProvider).session?.actor == AuthActor.ortu;
+    final auth = ref.watch(authControllerProvider);
+    final isOrtu = auth.session?.actor == AuthActor.ortu;
+    if (!auth.isAuthenticated || auth.session?.isExpired != false || auth.session?.actor.isGenerus != true) {
+      return const Scaffold(body: Center(child: Text('Riwayat tidak tersedia.')));
+    }
+    final hint = NotificationFocus.maybeOf(context);
+    if (hint?.type == 'verification' || (hint?.type == 'submission' && isOrtu)) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Riwayat tugas')),
+        body: TaskFocus(
+          title: hint?.type == 'verification' ? 'Hasil verifikasi' : 'Detail pengajuan',
+          path: '/tugas/riwayat',
+          builder: (value, _) => _KartuRiwayat(item: value as TugasChecklist),
+        ),
+      );
+    }
     final onlyUnverified = ref.watch(tugasRiwayatFilterProvider);
     final riwayat = ref.watch(tugasRiwayatProvider);
     final ringkasan = ref.watch(tugasRingkasanProvider);
@@ -85,7 +103,11 @@ class TugasRiwayatScreen extends ConsumerWidget {
         onRefresh: () async {
           ref.invalidate(tugasRingkasanProvider);
           ref.invalidate(tugasRiwayatProvider);
-          await ref.read(tugasRiwayatProvider.future);
+          try {
+            await ref.read(tugasRiwayatProvider.future);
+          } catch (_) {
+            // AsyncValue renders retry below.
+          }
         },
         child: riwayat.when(
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -99,7 +121,9 @@ class TugasRiwayatScreen extends ConsumerWidget {
             ],
           ),
           data: (page) => ListView(
-            padding: const EdgeInsets.all(12),
+            key: ValueKey((page.meta.currentPage, onlyUnverified)),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: pkgPagePadding(MediaQuery.sizeOf(context).width),
             children: [
               ringkasan.maybeWhen(
                 data: (r) => _Ringkasan(data: r),
@@ -134,16 +158,14 @@ class TugasRiwayatScreen extends ConsumerWidget {
                   child: Center(child: Text('Belum ada riwayat pengerjaan.')),
                 )
               else
-                ...page.items.asMap().entries.map(
-                      (e) => FadeSlideIn(
-                        index: e.key,
-                        child: _KartuRiwayat(item: e.value),
-                      ),
-                    ),
-              if (page.meta.lastPage > 1) ...[
+                PkgGrid(maxColumns: 2, minWidth: 330, children: [
+                  for (final item in page.items) _KartuRiwayat(item: item),
+                ]),
+              if (page.meta.lastPage > 1 || page.meta.currentPage > 1) ...[
                 const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     IconButton(
                       tooltip: 'Sebelumnya',
@@ -186,50 +208,9 @@ class _Ringkasan extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final persen = (data['persentase_hari_ini'] as num?)?.toDouble() ?? 0;
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: StatCard(
-                label: 'Selesai hari ini',
-                value: '${_int('selesai_hari_ini')}/${_int('tugas_hari_ini')}',
-                icon: Icons.today_outlined,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: StatCard(
-                label: 'Menunggu verifikasi',
-                value: '${_int('menunggu_verifikasi')}',
-                icon: Icons.pending_actions_outlined,
-                color: Colors.orange,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: StatCard(
-                label: 'Poin terverifikasi',
-                value: '${_int('poin_terverifikasi')}',
-                icon: Icons.stars_outlined,
-                color: Colors.green,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: StatCard(
-                label: 'Progres hari ini',
-                value: '${persen.toStringAsFixed(persen % 1 == 0 ? 0 : 1)}%',
-                icon: Icons.donut_small_outlined,
-              ),
-            ),
-          ],
-        ),
-      ],
+    return PkgHero(
+      title: '${_int('selesai_hari_ini')}/${_int('tugas_hari_ini')} selesai hari ini · ${persen.round()}%',
+      subtitle: '${_int('menunggu_verifikasi')} menunggu verifikasi · ${_int('poin_terverifikasi')} poin terverifikasi',
     );
   }
 }
@@ -253,22 +234,13 @@ class _KartuRiwayat extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    item.karakterNama,
-                    style: theme.textTheme.titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  label: Text('${item.poin} poin'),
-                ),
-              ],
-            ),
+            PkgSectionTitle(item.karakterNama,
+              icon: item.isVerified ? Icons.verified : Icons.pending_actions),
+            Text('${item.poin} poin · Pengajuan #${item.id}'),
             Text(tgl, style: theme.textTheme.bodySmall),
+            if (item.hasProofPhoto) const Text('Bukti foto tersedia di web'),
+            if (item.hasProofVoice) const Text('Bukti suara tersedia di web'),
+            if (item.studentNote case final note?) Text('Catatan siswa: $note'),
             if (item.hasilTeks != null && item.hasilTeks!.isNotEmpty) ...[
               const SizedBox(height: 8),
               Container(
@@ -288,7 +260,7 @@ class _KartuRiwayat extends StatelessWidget {
                   item.isVerified ? Icons.verified : Icons.hourglass_empty,
                   size: 16,
                   color: item.isVerified
-                      ? Colors.green
+                      ? theme.colorScheme.primary
                       : theme.colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(width: 6),
@@ -297,12 +269,16 @@ class _KartuRiwayat extends StatelessWidget {
                     item.isVerified
                         ? 'Diverifikasi ${item.verifiedBy ?? '-'}'
                             '${item.notes == null || item.notes!.isEmpty ? '' : ' — ${item.notes}'}'
-                        : 'Menunggu verifikasi pamong',
-                    style: theme.textTheme.bodySmall,
+                        : item.verificationReversed
+                            ? 'Verifikasi dibatalkan · menunggu pemeriksaan ulang'
+                            : 'Menunggu verifikasi pamong',
+                    style: theme.textTheme.labelLarge,
                   ),
                 ),
               ],
             ),
+            if (item.verifiedAt case final date? when item.isVerified)
+              Text(DateFormat('d MMM yyyy · HH:mm', 'id').format(date)),
             if (item.komentarOrtu.isNotEmpty) ...[
               const SizedBox(height: 8),
               ...item.komentarOrtu.map(

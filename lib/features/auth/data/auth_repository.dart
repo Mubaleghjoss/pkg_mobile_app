@@ -12,7 +12,9 @@ import '../../../core/storage/session_store.dart';
 /// - rate limit login 5 percobaan / 5 menit per IP → HTTP 429;
 /// - akun terkunci → HTTP 423, akun non-aktif → HTTP 403.
 class AuthRepository {
-  AuthRepository({required Dio dio, required SessionStore sessionStore})
+  final void Function(AuthSession previous, AuthSession next)? onRotated;
+
+  AuthRepository({required Dio dio, required SessionStore sessionStore, this.onRotated})
       : _dio = dio,
         _store = sessionStore;
 
@@ -168,18 +170,20 @@ class AuthRepository {
   }
 
   /// Validasi token siswa/ortu lewat `GET /api/v1/siswa-account/me`.
-  Future<ApiResult<AuthSession>> meGenerus() async {
+  Future<ApiResult<AuthSession>> meGenerus({SessionSnapshot? expected}) async {
     try {
-      final mapped = ApiResponseMapper.map(
-        await _dio.get<dynamic>('/siswa-account/me'),
+      final response = await _dio.get<dynamic>(
+        '/siswa-account/me',
+        options: expected == null ? null : ApiClientFactory.requireSession(expected),
       );
-      final stored = await _store.read();
-      if (!mapped.ok || stored == null) {
-        return ApiResult.failure(
-          mapped.error ?? 'Gagal memuat profil',
-          statusCode: stored == null ? 401 : mapped.statusCode,
-        );
+      final mapped = ApiResponseMapper.map(response);
+      if (!mapped.ok) {
+        return ApiResult.failure(mapped.error ?? 'Gagal memuat profil',
+            statusCode: mapped.statusCode);
       }
+      final snapshot = ApiClientFactory.sessionUsedBy(response);
+      if (snapshot == null) return _sessionChanged();
+      final stored = snapshot.session;
       final user = (mapped.data?['data'] as Map?)?.cast<String, dynamic>() ??
           const <String, dynamic>{};
       final refreshed = AuthSession(
@@ -192,7 +196,9 @@ class AuthRepository {
         displayName: user['nama'] as String? ?? stored.displayName,
         userId: user['id'] as int? ?? stored.userId,
       );
-      await _store.write(refreshed);
+      if (!await _store.updateProfileIfCurrent(snapshot, refreshed)) {
+        return _sessionChanged();
+      }
       return ApiResult.success(refreshed, statusCode: mapped.statusCode);
     } catch (e) {
       final mapped = ApiResponseMapper.mapError(e);
@@ -204,17 +210,20 @@ class AuthRepository {
   }
 
   /// Ambil ulang profil + permission (dipakai saat app start untuk validasi token).
-  Future<ApiResult<AuthSession>> me() async {
+  Future<ApiResult<AuthSession>> me({SessionSnapshot? expected}) async {
     try {
-      final mapped = ApiResponseMapper.map(await _dio.get<dynamic>('/me'));
+      final response = await _dio.get<dynamic>(
+        '/me',
+        options: expected == null ? null : ApiClientFactory.requireSession(expected),
+      );
+      final mapped = ApiResponseMapper.map(response);
       if (!mapped.ok) {
         return ApiResult.failure(mapped.error ?? 'Gagal memuat profil',
             statusCode: mapped.statusCode);
       }
-      final stored = await _store.read();
-      if (stored == null) {
-        return ApiResult.failure('Sesi tidak ditemukan.', statusCode: 401);
-      }
+      final snapshot = ApiClientFactory.sessionUsedBy(response);
+      if (snapshot == null) return _sessionChanged();
+      final stored = snapshot.session;
       final user = ((mapped.data?['user'] as Map?)?.cast<String, dynamic>()) ??
           const <String, dynamic>{};
       final refreshed = AuthSession(
@@ -232,7 +241,9 @@ class AuthRepository {
         lastLoginAt:
             DateTime.tryParse('${user['last_login_at']}') ?? stored.lastLoginAt,
       );
-      await _store.write(refreshed);
+      if (!await _store.updateProfileIfCurrent(snapshot, refreshed)) {
+        return _sessionChanged();
+      }
       return ApiResult.success(refreshed, statusCode: mapped.statusCode);
     } catch (e) {
       final mapped = ApiResponseMapper.mapError(e);
@@ -246,9 +257,9 @@ class AuthRepository {
   /// Perpanjang token via `POST /api/v1/refresh` (token lama dicabut server).
   Future<ApiResult<AuthSession>> refresh() async {
     try {
-      final mapped = ApiResponseMapper.map(await _dio.post<dynamic>('/refresh'));
-      final stored = await _store.read();
-      if (!mapped.ok || stored == null) {
+      final response = await _dio.post<dynamic>('/refresh');
+      final mapped = ApiResponseMapper.map(response);
+      if (!mapped.ok) {
         return ApiResult.failure(mapped.error ?? 'Refresh token gagal',
             statusCode: mapped.statusCode);
       }
@@ -257,11 +268,15 @@ class AuthRepository {
         return ApiResult.failure('Server tidak mengirim token baru.',
             statusCode: mapped.statusCode);
       }
-      final next = stored.copyWith(
+      final snapshot = ApiClientFactory.sessionUsedBy(response);
+      if (snapshot == null) return _sessionChanged();
+      final next = await _store.rotateIfCurrent(
+        snapshot,
         token: token,
         expiresAt: DateTime.tryParse('${mapped.data?['expires_at']}'),
       );
-      await _store.write(next);
+      if (next == null) return _sessionChanged();
+      onRotated?.call(snapshot.session, next);
       return ApiResult.success(next, statusCode: mapped.statusCode);
     } catch (e) {
       return ApiResult.failure(
@@ -307,24 +322,34 @@ class AuthRepository {
   }
 
   /// Logout: cabut token di server lalu bersihkan penyimpanan lokal.
-  /// Sesi lokal SELALU dibersihkan, bahkan bila panggilan server gagal.
+  /// Sesi lokal yang diminta logout dibersihkan walau server gagal, kecuali
+  /// sesi sudah diganti oleh login atau refresh yang lebih baru.
   ///
   /// Endpoint berbeda per jenis token: staff memakai `/logout`, sedangkan
   /// siswa/ortu memakai `/siswa-account/logout` (guard `auth:sanctum` sama,
   /// tetapi controller staff menolak token milik model Siswa).
-  Future<void> logout() async {
-    final stored = await _store.read();
-    final path = (stored?.actor.isGenerus ?? false)
+  Future<void> logout({SessionSnapshot? expected}) async {
+    final snapshot = expected ?? await _store.readSnapshot();
+    if (snapshot == null) return;
+    final path = snapshot.session.actor.isGenerus
         ? '/siswa-account/logout'
         : '/logout';
     try {
-      await _dio.post<dynamic>(path);
+      await _dio.post<dynamic>(
+        path,
+        options: ApiClientFactory.requireSession(snapshot),
+      );
     } catch (_) {
-      // diabaikan: token lokal tetap dibuang
+      // diabaikan: sesi yang diminta logout tetap dibuang bila masih aktif.
     } finally {
-      await _store.clear();
+      await _store.clearIfCurrent(snapshot);
     }
   }
+
+  static ApiResult<AuthSession> _sessionChanged() =>
+      ApiResult.failure('Sesi telah berubah.', statusCode: 409);
+
+  Future<SessionSnapshot?> restoreSnapshot() => _store.readSnapshot();
 
   Future<AuthSession?> restore() => _store.read();
 }

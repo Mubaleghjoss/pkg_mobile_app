@@ -10,7 +10,7 @@ import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
 import '../data/quran_models.dart';
-import 'quran_reader_screen.dart';
+import '../data/quran_mushaf_preferences.dart';
 
 final quranProgressProvider = FutureProvider<QuranProgress>((ref) async {
   final result = await ref.watch(quranRepositoryProvider).progress();
@@ -49,7 +49,8 @@ class QuranScreen extends ConsumerWidget {
     final isOrtu = auth.session?.actor == AuthActor.ortu;
     final isSiswa = auth.session?.actor == AuthActor.siswa;
 
-    final lastRead = ref.watch(quranPositionProvider).value;
+    final mushafPrefs = ref.watch(quranMushafPreferencesProvider);
+    final hasLastPage = mushafPrefs.lastPage > 1;
     return Column(
       children: [
         Card(
@@ -57,28 +58,25 @@ class QuranScreen extends ConsumerWidget {
           child: ListTile(
             leading: const Icon(Icons.menu_book_outlined),
             title: Text(
-              lastRead == null ? 'Baca Al-Quran' : 'Lanjutkan membaca',
+              hasLastPage ? 'Lanjutkan membaca' : 'Baca Al-Quran',
             ),
-            subtitle: lastRead == null
-                ? const Text('114 surah tersedia offline')
-                : Text('Surah ${lastRead.surah}, ayat ${lastRead.ayah}'),
+            subtitle: Text(
+              hasLastPage
+                  ? 'Halaman ${mushafPrefs.lastPage} · ${mushafPrefs.textStyle.label}'
+                  : '114 surah · ${mushafPrefs.textStyle.label}',
+            ),
             trailing: Wrap(
               spacing: 4,
               children: [
                 IconButton(
-                  tooltip: 'Buka mushaf Utsmani',
-                  icon: const Icon(Icons.auto_stories_outlined),
-                  onPressed: () => context.push('/quran/mushaf'),
+                  tooltip: 'Daftar 114 surah',
+                  icon: const Icon(Icons.format_list_bulleted_rounded),
+                  onPressed: () => context.push('/quran/baca'),
                 ),
                 const Icon(Icons.chevron_right),
               ],
             ),
-            onTap: () => lastRead == null
-                ? context.push('/quran/baca')
-                : context.push(
-                    '/quran/baca/${lastRead.surah}',
-                    extra: lastRead.ayah,
-                  ),
+            onTap: () => context.push('/quran/mushaf'),
           ),
         ),
         Expanded(
@@ -196,7 +194,7 @@ class QuranScreen extends ConsumerWidget {
                                   Expanded(
                                     child: FilledButton.icon(
                                       onPressed: () =>
-                                          context.push('/quran/baca'),
+                                          context.push('/quran/mushaf'),
                                       icon: const Icon(
                                         Icons.menu_book_outlined,
                                       ),

@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../app/navigation/navigation_policy.dart';
 import '../../../app/providers.dart';
+import '../../auth/application/auth_controller.dart';
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../siswa/domain/siswa.dart';
@@ -31,8 +34,14 @@ class BinaanSearchController extends Notifier<String> {
 final binaanSearchProvider =
     NotifierProvider<BinaanSearchController, String>(BinaanSearchController.new);
 
-final binaanPamongProvider = FutureProvider<BinaanPamongRingkasan>((ref) async {
-  final search = ref.watch(binaanSearchProvider);
+final binaanPamongProvider = FutureProvider<BinaanPamongRingkasan>((ref) {
+  final search = ref.watch(binaanSearchProvider).trim();
+  return ref.watch(binaanPamongIndexProvider(search).future);
+});
+
+final binaanPamongIndexProvider = FutureProvider.autoDispose
+    .family<BinaanPamongRingkasan, String>((ref, search) async {
+  ref.watch(authControllerProvider.select((auth) => auth.session));
   final result =
       await ref.watch(binaanRepositoryProvider).daftarPamong(search: search);
   if (!result.ok || result.data == null) {
@@ -53,7 +62,8 @@ final kelasSekolahProvider = FutureProvider<KelasSekolahRingkasan>((ref) async {
 });
 
 final siswaBinaanProvider =
-    FutureProvider.family<List<Siswa>, int>((ref, pamongId) async {
+    FutureProvider.autoDispose.family<List<Siswa>, int>((ref, pamongId) async {
+  ref.watch(authControllerProvider.select((auth) => auth.session));
   final result =
       await ref.watch(binaanRepositoryProvider).siswaBinaan(pamongId);
   if (!result.ok || result.data == null) {
@@ -107,6 +117,8 @@ class _KelasScreenState extends ConsumerState<KelasScreen>
       children: [
         TabBar(
           controller: _tab,
+          isScrollable: true,
+          tabAlignment: TabAlignment.center,
           tabs: const [
             Tab(text: 'Binaan Pamong'),
             Tab(text: 'Kelas Sekolah'),
@@ -135,9 +147,20 @@ class _TabBinaanPamong extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(binaanPamongProvider);
+    final policy = NavigationPolicy(ref.watch(authControllerProvider));
 
     return Column(
       children: [
+        if (policy.canManageBinaan)
+          Card(
+            margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            color: Theme.of(context).colorScheme.primaryContainer,
+            child: ListTile(
+            leading: const CircleAvatar(child: Icon(Icons.groups_outlined)),
+            title: const Text('Atur Binaan'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => context.push(NavigationPolicy.aturBinaanPath),
+          )),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
           child: TextField(
@@ -155,14 +178,14 @@ class _TabBinaanPamong extends ConsumerWidget {
         Expanded(
           child: RefreshIndicator(
             onRefresh: () async {
-              ref.invalidate(binaanPamongProvider);
-              await ref.read(binaanPamongProvider.future);
+              ref.invalidate(binaanPamongIndexProvider);
+              try { await ref.read(binaanPamongProvider.future); } catch (_) { /* ErrorPanel */ }
             },
             child: data.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => ErrorPanel(
                 message: '$e'.replaceFirst('Exception: ', ''),
-                onRetry: () => ref.invalidate(binaanPamongProvider),
+                onRetry: () => ref.invalidate(binaanPamongIndexProvider),
               ),
               data: (ringkasan) => ListView(
                 padding: const EdgeInsets.all(16),
@@ -204,19 +227,17 @@ class _TabBinaanPamong extends ConsumerWidget {
                     final p = ringkasan.items[i];
                     return FadeSlideIn(
                       index: i < 12 ? i : 0,
-                      child: Card(
+                      child: Card.outlined(
                         child: ExpansionTile(
-                          leading: const Icon(Icons.person_outline),
+                          key: ValueKey('pamong-${p.pamongId}'),
+                          leading: CircleAvatar(child: Icon(p.isActive ? Icons.badge_outlined : Icons.person_off_outlined)),
                           title: Text(p.nama),
                           subtitle: Text(
                             '${p.jumlahBinaan} generus'
                             '${p.isActive ? '' : ' · akun nonaktif'}',
                           ),
                           children: [
-                            _DaftarSiswa(
-                              provider: siswaBinaanProvider(p.pamongId),
-                              kosong: 'Belum ada generus binaan.',
-                            ),
+                            DaftarSiswaBinaan(pamongId: p.pamongId),
                           ],
                         ),
                       ),
@@ -318,6 +339,26 @@ class _TabKelasSekolah extends ConsumerWidget {
   }
 }
 
+String binaanGrade(String? code) {
+  if (code == null || code.trim().isEmpty) return 'Kelas belum diisi';
+  final match = RegExp(r'^(sd|smp|sma|smk)_(\d+)$', caseSensitive: false).firstMatch(code);
+  return match == null ? code.replaceAll('_', ' ').toUpperCase()
+      : 'Kelas ${match[2]} ${match[1]!.toUpperCase()}';
+}
+
+/// Tampilan roster lama, juga dipakai saat admin mengedit satu pamong.
+class DaftarSiswaBinaan extends StatelessWidget {
+  const DaftarSiswaBinaan({super.key, required this.pamongId});
+
+  final int pamongId;
+
+  @override
+  Widget build(BuildContext context) => _DaftarSiswa(
+    provider: siswaBinaanProvider(pamongId),
+    kosong: 'Belum ada generus binaan.',
+  );
+}
+
 /// Daftar generus di dalam baris yang dibuka. Dimuat saat pertama dibuka.
 class _DaftarSiswa extends ConsumerWidget {
   const _DaftarSiswa({required this.provider, required this.kosong});
@@ -352,11 +393,15 @@ class _DaftarSiswa extends ConsumerWidget {
             for (final s in items)
               ListTile(
                 dense: true,
-                leading: const Icon(Icons.person, size: 20),
+                leading: s.pamong.length > 1
+                    ? Icon(Icons.warning_amber, color: Theme.of(context).colorScheme.error,
+                        semanticLabel: 'Konflik binaan')
+                    : const Icon(Icons.person, size: 20),
                 title: Text(s.nama),
                 subtitle: Text(
                   'NIS ${s.nis}'
-                  '${s.effectivePkgLevelLabel != null ? ' · ${s.effectivePkgLevelLabel}' : ''}',
+                  ' · ${s.schoolGradeLabel ?? binaanGrade(s.schoolGrade)}'
+                  '${s.pamong.isEmpty ? '' : '\n${s.pamong.length > 1 ? 'Konflik pamong' : 'Pamong'}: ${s.pamong.join(', ')}'}',
                 ),
               ),
           ],

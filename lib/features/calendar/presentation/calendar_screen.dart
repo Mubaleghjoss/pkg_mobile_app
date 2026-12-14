@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../app/providers.dart';
+import '../../../shared/widgets/pkg_ui.dart';
+import '../../../shared/widgets/schedule_focus.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../domain/calendar_event.dart';
 
@@ -80,17 +82,22 @@ class CalendarScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(calendarViewProvider);
     final asyncEvents = ref.watch(calendarEventsProvider);
-    return asyncEvents.when(
+    return ScheduleFocus(child: asyncEvents.when(
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, _) => ErrorPanel(
         message: '$error'.replaceFirst('Exception: ', ''),
         onRetry: () => ref.invalidate(calendarEventsProvider),
       ),
       data: (events) => RefreshIndicator(
-        onRefresh: () => ref.refresh(calendarEventsProvider.future),
+        onRefresh: () async {
+          try {
+            final pending = ref.refresh(calendarEventsProvider.future);
+            await pending;
+          } catch (_) { /* ErrorPanel */ }
+        },
         child: _CalendarContent(state: state, events: events),
       ),
-    );
+    ));
   }
 }
 
@@ -117,8 +124,12 @@ class _CalendarContent extends ConsumerWidget {
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      padding: pkgPagePadding(MediaQuery.sizeOf(context).width, maxWidth: 680),
       children: <Widget>[
+        PkgHero(
+          title: '${state.selectedDate.day} ${_monthLabel(state.month)}',
+          subtitle: '${selected.length} agenda terpilih • ${filtered.length} dalam bulan ini',
+        ),
         Row(
           children: <Widget>[
             IconButton(
@@ -140,6 +151,15 @@ class _CalendarContent extends ConsumerWidget {
             ),
           ],
         ),
+        if (!DateUtils.isSameDay(state.selectedDate, DateTime.now()))
+          TextButton.icon(
+            onPressed: () {
+              final now = DateTime.now();
+              controller.moveMonth((now.year - state.month.year) * 12 + now.month - state.month.month);
+              controller.selectDate(dateOnly(now));
+            },
+            icon: const Icon(Icons.today_outlined), label: const Text('Hari ini'),
+          ),
         const SizedBox(height: 8),
         _MonthGrid(
           month: state.month,
@@ -149,7 +169,7 @@ class _CalendarContent extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         SizedBox(
-          height: 42,
+          height: 36 + MediaQuery.textScalerOf(context).scale(16),
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: <Widget>[
@@ -234,9 +254,9 @@ class _MonthGrid extends StatelessWidget {
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 7,
-            childAspectRatio: 1,
+            mainAxisExtent: 32 + MediaQuery.textScalerOf(context).scale(16),
           ),
           itemCount: firstOffset + dayCount,
           itemBuilder: (context, index) {
@@ -255,14 +275,16 @@ class _MonthGrid extends StatelessWidget {
                 margin: const EdgeInsets.all(2),
                 decoration: BoxDecoration(
                   color: selected
-                      ? Theme.of(context).colorScheme.primaryContainer
+                      ? Theme.of(context).colorScheme.primary
                       : null,
+                  border: DateUtils.isSameDay(date, DateTime.now())
+                      ? Border.all(color: Theme.of(context).colorScheme.primary) : null,
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: <Widget>[
-                    Text('${date.day}'),
+                    FittedBox(child: Text('${date.day}', style: selected ? TextStyle(color: Theme.of(context).colorScheme.onPrimary) : null)),
                     if (events.isNotEmpty)
                       Container(
                         width: 6,
@@ -290,16 +312,19 @@ class _EventTile extends StatelessWidget {
   final CalendarEvent event;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
+  Widget build(BuildContext context) => Card(child: ListTile(
     leading: CircleAvatar(radius: 6, backgroundColor: _parseColor(event.color)),
     title: Text(event.title),
     subtitle: Text(
       event.allDay
           ? '${DateFormat('dd MMM yyyy').format(event.start)} · Sepanjang hari'
-          : DateFormat('dd MMM yyyy · HH:mm').format(event.start),
+          : [
+              DateFormat('dd MMM yyyy · HH:mm').format(event.start),
+              if (event.end != null && event.end!.isAfter(event.start))
+                DateFormat(DateUtils.isSameDay(event.start, event.end) ? 'HH:mm' : 'dd MMM yyyy · HH:mm').format(event.end!),
+            ].join(' – '),
     ),
-  );
+  ));
 }
 
 String _monthLabel(DateTime value) {

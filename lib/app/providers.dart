@@ -2,12 +2,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/network/api_client.dart';
+import '../core/notifications/fcm_push_service.dart';
 import '../core/notifications/local_notifications.dart';
 import '../core/notifications/verifikasi_watcher.dart';
 import '../core/storage/session_store.dart';
 import '../features/auth/application/auth_controller.dart';
 import '../features/auth/data/auth_repository.dart';
 import '../features/calendar/data/calendar_repository.dart';
+import '../features/chat/data/chat_repository.dart';
 import '../features/dashboard/data/dashboard_repository.dart';
 import '../features/gamifikasi/data/gamifikasi_repository.dart';
 import '../features/game/data/game_repository.dart';
@@ -22,19 +24,18 @@ import '../features/siswa/data/siswa_repository.dart';
 import '../features/tugas/data/tugas_repository.dart';
 import '../features/verifikasi/data/verifikasi_repository.dart';
 
-/// Penyimpanan sesi (secure storage + fallback shared_preferences).
+/// Penyimpanan sesi (secure storage + fallback memori proses).
 final sessionStoreProvider = Provider<SessionStore>((ref) {
   return SecureSessionStore();
 });
 
 /// `Dio` tunggal untuk seluruh aplikasi.
 ///
-/// Saat server menjawab 401, sesi lokal dibersihkan dan `authControllerProvider`
-/// dipaksa ke status unauthenticated sehingga router memindahkan user ke login.
+/// 401 hanya membatalkan sesi aktif yang bearer token-nya ditolak server.
 final dioProvider = Provider<Dio>((ref) {
   final factory = ApiClientFactory(
     sessionStore: ref.watch(sessionStoreProvider),
-    onUnauthorized: () async {
+    onUnauthorized: () {
       ref.read(authControllerProvider.notifier).onServerRejectedToken();
     },
   );
@@ -44,6 +45,9 @@ final dioProvider = Provider<Dio>((ref) {
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
   return AuthRepository(
+    onRotated: (previous, next) {
+      if (ref.mounted) ref.read(authControllerProvider.notifier).onRotated(previous, next);
+    },
     dio: ref.watch(dioProvider),
     sessionStore: ref.watch(sessionStoreProvider),
   );
@@ -51,6 +55,10 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
 
 final calendarRepositoryProvider = Provider<CalendarRepository>((ref) {
   return CalendarRepository(ref.watch(dioProvider));
+});
+
+final chatRepositoryProvider = Provider<ChatRepository>((ref) {
+  return ChatRepository(ref.watch(dioProvider));
 });
 
 final siswaRepositoryProvider = Provider<SiswaRepository>((ref) {
@@ -119,6 +127,16 @@ final gameRepositoryProvider = Provider<GameRepository>((ref) {
 /// test widget supaya tidak menyentuh plugin platform.
 final notifikasiLokalProvider = Provider<NotifikasiLokal>((ref) {
   return FlutterLocalNotifikasi();
+});
+
+final fcmPushServiceProvider = Provider<FcmPushService>((ref) {
+  final service = FcmPushService(
+    dio: ref.watch(dioProvider),
+    sessionStore: ref.watch(sessionStoreProvider),
+    notifications: ref.watch(notifikasiLokalProvider),
+  );
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 /// Pengawas tugas yang baru diverifikasi pamong (pemicu notifikasi lokal).

@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:qcf_quran/qcf_quran.dart';
 
+import '../data/quran_mushaf_preferences.dart';
 import '../data/quran_reader_models.dart';
 import '../data/quran_reader_repository.dart';
+import 'mushaf_widgets.dart';
 
 final quranReaderRepositoryProvider = Provider<QuranReaderRepository>((ref) {
   return QuranReaderRepository();
@@ -17,50 +20,110 @@ final quranPositionProvider = FutureProvider<QuranReadingPosition?>((ref) {
   return ref.watch(quranReaderRepositoryProvider).position();
 });
 
-class QuranLibraryScreen extends ConsumerWidget {
+class QuranLibraryScreen extends ConsumerStatefulWidget {
   const QuranLibraryScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<QuranLibraryScreen> createState() => _QuranLibraryScreenState();
+}
+
+class _QuranLibraryScreenState extends ConsumerState<QuranLibraryScreen> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
     final chapters = ref.watch(quranChaptersProvider);
-    final position = ref.watch(quranPositionProvider).value;
+    final mushafPrefs = ref.watch(quranMushafPreferencesProvider);
+    final paperTheme = mushafPrefs.effectiveTheme(Theme.of(context).brightness);
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Baca Al-Quran')),
+      appBar: AppBar(
+        title: const Text('Baca Al-Quran'),
+        actions: [
+          IconButton(
+            tooltip: 'Pengaturan tampilan',
+            icon: const Icon(Icons.tune_rounded),
+            onPressed: () => showModalBottomSheet<void>(
+              context: context,
+              isScrollControlled: true,
+              showDragHandle: true,
+              builder: (_) => const MushafSettingsSheet(),
+            ),
+          ),
+        ],
+      ),
       body: chapters.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => Center(child: Text('Gagal memuat Quran: $error')),
-        data: (items) => ListView.builder(
-          itemCount: items.length + (position == null ? 0 : 1),
-          itemBuilder: (context, index) {
-            if (position != null && index == 0) {
-              final chapter = items[position.surah - 1];
-              return Card(
-                margin: const EdgeInsets.all(12),
-                child: ListTile(
-                  leading: const Icon(Icons.play_arrow),
-                  title: const Text('Lanjutkan membaca'),
-                  subtitle: Text('${chapter.name}, ayat ${position.ayah}'),
-                  onTap: () => context.push(
-                    '/quran/baca/${chapter.number}',
-                    extra: position.ayah,
+        data: (items) {
+          final filtered = items.where((chapter) {
+            if (_query.isEmpty) return true;
+            final q = _query.toLowerCase();
+            return chapter.name.toLowerCase().contains(q) ||
+                '${chapter.number}' == q;
+          }).toList();
+
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: TextField(
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search),
+                    hintText: 'Cari surah (contoh: Al-Kahf atau 18)...',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (value) => setState(() => _query = value.trim()),
+                ),
+              ),
+              if (mushafPrefs.lastPage > 1 && _query.isEmpty)
+                Card(
+                  margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: ListTile(
+                    leading: const Icon(Icons.play_arrow_rounded),
+                    title: const Text('Lanjutkan membaca'),
+                    subtitle: Text(
+                      'Halaman ${mushafPrefs.lastPage} · ${mushafPrefs.textStyle.label}',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => context.push(
+                      '/quran/mushaf',
+                      extra: mushafPrefs.lastPage,
+                    ),
                   ),
                 ),
-              );
-            }
-            final chapter = items[index - (position == null ? 0 : 1)];
-            return ListTile(
-              leading: CircleAvatar(child: Text('${chapter.number}')),
-              title: Text(chapter.name),
-              subtitle: Text('${chapter.ayahs.length} ayat'),
-              trailing: Text(
-                chapter.arabicName,
-                textDirection: TextDirection.rtl,
-                style: Theme.of(context).textTheme.titleLarge,
+              Expanded(
+                child: ListView.builder(
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final chapter = filtered[index];
+                    final startPage = getPageNumber(chapter.number, 1);
+                    return ListTile(
+                      leading: CircleAvatar(child: Text('${chapter.number}')),
+                      title: Text(chapter.name),
+                      subtitle: Text(
+                        '${chapter.ayahs.length} ayat · Hal. $startPage',
+                      ),
+                      trailing: Text(
+                        chapter.arabicName,
+                        textDirection: TextDirection.rtl,
+                        style: TextStyle(
+                          fontFamily: mushafPrefs.textStyle.fontFamily ??
+                              'ScheherazadeNew',
+                          fontSize: 22,
+                          color: paperTheme.accent,
+                        ),
+                      ),
+                      onTap: () =>
+                          context.push('/quran/mushaf', extra: startPage),
+                    );
+                  },
+                ),
               ),
-              onTap: () => context.push('/quran/baca/${chapter.number}'),
-            );
-          },
-        ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -99,18 +162,33 @@ class _QuranReaderScreenState extends ConsumerState<QuranReaderScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final mushafSettings = ref.watch(quranMushafPreferencesProvider);
+    final paperTheme = mushafSettings.effectiveTheme(
+      Theme.of(context).brightness,
+    );
     final chapter = ref
         .watch(quranChaptersProvider)
         .whenData((chapters) => chapters[widget.surahNumber - 1]);
     return Scaffold(
+      backgroundColor: paperTheme.background,
       appBar: AppBar(
+        backgroundColor: paperTheme.surface,
+        foregroundColor: paperTheme.text,
         title: Text(chapter.value?.name ?? 'Al-Quran'),
         actions: [
           if (_currentAyah != null)
             Padding(
-              padding: const EdgeInsets.only(right: 12),
+              padding: const EdgeInsets.only(right: 8),
               child: Center(child: Text('Ayat $_currentAyah')),
             ),
+          IconButton(
+            tooltip: 'Buka tampilan Mushaf',
+            icon: const Icon(Icons.auto_stories_outlined),
+            onPressed: () => context.push(
+              '/quran/mushaf',
+              extra: getPageNumber(widget.surahNumber, _currentAyah ?? 1),
+            ),
+          ),
         ],
       ),
       body: chapter.when(
@@ -126,37 +204,63 @@ class _QuranReaderScreenState extends ConsumerState<QuranReaderScreen> {
               onTap: () => _rememberPosition(value.number, ayah.number),
               child: Card(
                 key: _keys.putIfAbsent(ayah.number, GlobalKey.new),
+                color: paperTheme.surface,
                 child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        CircleAvatar(radius: 15, child: Text('${ayah.number}')),
-                        const Spacer(),
-                        IconButton(
-                          tooltip: _bookmarks.contains(key)
-                              ? 'Hapus bookmark'
-                              : 'Bookmark',
-                          icon: Icon(
-                            _bookmarks.contains(key)
-                                ? Icons.bookmark
-                                : Icons.bookmark_border,
+                  padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 15,
+                            child: Text('${ayah.number}'),
                           ),
-                          onPressed: () => _toggle(value.number, ayah.number),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: _bookmarks.contains(key)
+                                ? 'Hapus bookmark'
+                                : 'Bookmark',
+                            icon: Icon(
+                              _bookmarks.contains(key)
+                                  ? Icons.bookmark
+                                  : Icons.bookmark_border,
+                            ),
+                            onPressed: () => _toggle(value.number, ayah.number),
+                          ),
+                        ],
+                      ),
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: '${ayah.arabic} '),
+                            WidgetSpan(
+                              alignment: PlaceholderAlignment.middle,
+                              child: AyahEndBadge(
+                                number: ayah.number,
+                                color: paperTheme.accent,
+                                textColor: paperTheme.text,
+                                fontSize: mushafSettings.fontSize,
+                                fontFamily:
+                                    mushafSettings.textStyle.fontFamily ??
+                                        'ScheherazadeNew',
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    Text(
-                      ayah.arabic,
-                      textAlign: TextAlign.right,
-                      textDirection: TextDirection.rtl,
-                      style: const TextStyle(fontSize: 28, height: 2),
-                    ),
-                  ],
+                        textAlign: TextAlign.right,
+                        textDirection: TextDirection.rtl,
+                        style: TextStyle(
+                          fontFamily: mushafSettings.textStyle.fontFamily ??
+                              'ScheherazadeNew',
+                          fontSize: mushafSettings.fontSize,
+                          height: mushafSettings.lineHeight,
+                          color: paperTheme.text,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
               ),
             );
           },

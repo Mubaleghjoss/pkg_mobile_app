@@ -1,0 +1,229 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/api_config.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/storage/session_store.dart';
+import '../../shared/widgets/pkg_ui.dart';
+import '../../features/auth/application/auth_controller.dart';
+import '../../features/gamifikasi/presentation/streak_card.dart';
+import 'navigation_policy.dart';
+
+class NavigationLink extends StatelessWidget {
+  const NavigationLink({
+    super.key,
+    required this.path,
+    required this.label,
+    required this.icon,
+    this.subtitle,
+  });
+
+  final String path;
+  final String label;
+  final IconData icon;
+  final String? subtitle;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: CircleAvatar(
+      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+      foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
+      child: Icon(icon, size: 22),
+    ),
+    title: Text(label),
+    subtitle: subtitle == null ? null : Text(subtitle!),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => context.push(path),
+  );
+}
+
+class AdminTasksHub extends StatelessWidget {
+  const AdminTasksHub({super.key, this.canManageBinaan = false});
+
+  final bool canManageBinaan;
+
+  @override
+  Widget build(BuildContext context) => NavigationHub(
+    header: const PkgHero(title: 'Pengelolaan tugas', subtitle: 'Materi doa, tugas PKG dan verifikasi.'),
+    links: [
+    const NavigationLink(path: '/doa', label: 'Doa', icon: Icons.menu_book_outlined, subtitle: 'Kelola doa'),
+    if (canManageBinaan)
+      const NavigationLink(
+        path: NavigationPolicy.aturBinaanPath,
+        label: 'Atur Binaan',
+        icon: Icons.groups_outlined,
+        subtitle: 'Kelola pasangan pamong dan generus di Data Binaan Pamong',
+      ),
+    const NavigationLink(
+      path: '/verifikasi',
+      label: 'Perlu Verifikasi',
+      icon: Icons.verified_outlined,
+      subtitle: 'Tinjau pengerjaan tugas siswa',
+    ),
+    const NavigationLink(
+      path: '/tugas/master',
+      label: 'Master Tugas',
+      icon: Icons.assignment_outlined,
+      subtitle: 'Kelola daftar tugas PKG',
+    ),
+  ], footer: canManageBinaan ? const _AdminOperations() : null);
+}
+
+class _AdminOperations extends StatelessWidget {
+  const _AdminOperations();
+
+  static const _browser = MethodChannel('pkgenerus/admin-browser');
+  static const _operations = {
+    'attendance': 'Kelola jadwal presensi',
+    'agenda': 'Kelola agenda kalender',
+    'student-qr': 'Cetak QR siswa massal',
+    'rpp': 'Publikasi RPP dari materi',
+    'quran': 'Entri dan verifikasi bacaan Quran',
+  };
+
+  Future<void> _open(BuildContext context, String key) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _browser.invokeMethod<void>('openOperation', {
+        'url': ApiConfig.webUrl('/mobile/admin/operations/$key'),
+      });
+    } on PlatformException catch (error) {
+      messenger.showSnackBar(SnackBar(content: Text(error.message ?? 'Browser gagal dibuka.')));
+    } on MissingPluginException {
+      messenger.showSnackBar(const SnackBar(content: Text('Gunakan aplikasi Android untuk membuka portal.')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+    const SizedBox(height: 16),
+    const PkgSectionTitle('Administrasi', icon: Icons.admin_panel_settings_outlined),
+    const Card(child: NavigationLink(path: '/profil/admin/akun', label: 'Kelola akun', icon: Icons.manage_accounts_outlined)),
+    const Card(child: NavigationLink(path: '/admin/announcements', label: 'Kelola pengumuman', icon: Icons.campaign_outlined)),
+    for (final group in ['PKG', 'PPG'])
+      Card(child: NavigationLink(path: '/profil/admin/materi?group=$group', label: 'Kelola Materi $group', icon: Icons.folder_open_outlined)),
+    const ListTile(
+      leading: Icon(Icons.language_outlined),
+      title: Text('Operasional admin · Web'),
+      subtitle: Text('Terbuka di browser. Masuk dengan akun admin dan keluar setelah selesai.'),
+    ),
+    for (final entry in _operations.entries)
+      Card(child: ListTile(
+        title: Text(entry.value),
+        trailing: const Icon(Icons.open_in_browser),
+        onTap: () => _open(context, entry.key),
+      )),
+  ]);
+}
+
+class LearningHub extends ConsumerWidget {
+  const LearningHub({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final actor = ref.watch(authControllerProvider).session?.actor;
+    return NavigationHub(links: [
+      const NavigationLink(path: '/doa', label: 'Doa', icon: Icons.menu_book_outlined),
+      const NavigationLink(
+        path: '/materi?group=PKG', label: 'Materi PKG', icon: Icons.folder_open_outlined,
+      ),
+      const NavigationLink(
+        path: '/materi?group=PPG', label: 'Materi PPG', icon: Icons.folder_open_outlined,
+      ),
+      const NavigationLink(
+        path: '/karakter', label: 'Karakter', icon: Icons.auto_stories_outlined,
+      ),
+      if (actor != AuthActor.ortu)
+        const NavigationLink(
+          path: '/kalender', label: 'Kalender', icon: Icons.calendar_month_outlined,
+        ),
+      if (actor == AuthActor.staff)
+        const NavigationLink(
+          path: '/petualangan', label: 'Petualangan', icon: Icons.explore_outlined,
+        ),
+    ]);
+  }
+}
+
+class AchievementsHub extends ConsumerWidget {
+  const AchievementsHub({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final auth = ref.watch(authControllerProvider);
+    final actor = auth.session?.actor;
+    final isStudent = actor == AuthActor.siswa;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pencapaian')),
+      body: SafeArea(
+        child: NavigationHub(
+          footer: auth.isAuthenticated && actor?.isGenerus == true
+              ? StreakCard(judul: isStudent ? 'Streak harian' : 'Streak anak')
+              : null,
+          links: [
+            const NavigationLink(
+              path: '/pencapaian/pkg',
+              label: 'Pencapaian PKG',
+              icon: Icons.fact_check_outlined,
+              subtitle: 'Catatan presensi dan bukti 29 Karakter Luhur',
+            ),
+            const NavigationLink(
+              path: '/poin',
+              label: 'Poin',
+              icon: Icons.leaderboard_outlined,
+            ),
+            const NavigationLink(
+              path: '/badge',
+              label: 'Badge',
+              icon: Icons.emoji_events_outlined,
+            ),
+            NavigationLink(
+              path: '/game',
+              label: isStudent ? 'Game' : 'Papan skor',
+              icon: Icons.sports_esports_outlined,
+            ),
+            if (isStudent)
+              const NavigationLink(
+                path: '/arcade',
+                label: 'Arcade',
+                icon: Icons.timer_outlined,
+              ),
+            const NavigationLink(
+              path: '/petualangan',
+              label: 'Petualangan',
+              icon: Icons.explore_outlined,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class NavigationHub extends StatelessWidget {
+  const NavigationHub({super.key, required this.links, this.footer, this.header});
+
+  final Widget? header;
+
+  final List<NavigationLink> links;
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, pane) => ListView(
+      padding: pkgPagePadding(pane.maxWidth, maxWidth: 760),
+      children: [
+        if (header != null) ...[header!, const SizedBox(height: 16)],
+        for (final link in links)
+          Card(
+            clipBehavior: Clip.antiAlias,
+            margin: const EdgeInsets.only(bottom: 10),
+            child: link,
+          ),
+        ?footer,
+      ],
+    ),
+  );
+}

@@ -25,11 +25,14 @@ Future<String> _downloadPdfForShare({
   required String url,
   required String title,
 }) async {
+  if (Uri.parse(url).origin != Uri.parse(ApiConfig.baseUrl).origin) {
+    throw StateError('Bagikan tautan eksternal tanpa token.');
+  }
   final directory = await getTemporaryDirectory();
   final file = File('${directory.path}/${_safePdfFileName(title)}');
   final response = await dio.get<List<int>>(
     url,
-    options: Options(responseType: ResponseType.bytes, followRedirects: true),
+    options: Options(responseType: ResponseType.bytes, followRedirects: false),
   );
   final status = response.statusCode ?? 0;
   final bytes = response.data;
@@ -154,7 +157,7 @@ class MateriPdfReaderScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             tooltip: 'Bagikan ke WhatsApp atau aplikasi lain',
@@ -163,7 +166,12 @@ class MateriPdfReaderScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: PdfViewer.uri(uri, params: const PdfViewerParams()),
+      body: SafeArea(child: PdfViewer.uri(uri, params: PdfViewerParams(
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+        errorBannerBuilder: (context, error, stack, document) => const _ErrorView(
+          message: 'PDF tidak dapat dibuka. Periksa koneksi lalu buka ulang dokumen.',
+        ),
+      ))),
     );
   }
 }

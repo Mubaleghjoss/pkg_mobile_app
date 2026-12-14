@@ -143,7 +143,11 @@ class PresensiStatistics {
       ];
 }
 
-/// Akses presensi. Baca butuh `view_attendance`, tulis `manage_attendance`.
+/// Minimal student identity from the manual-attendance picker endpoint.
+typedef ManualAttendanceStudent = ({int id, String nama, String nis});
+
+/// List/statistics and edit/verify use legacy permissions. Manual create and
+/// its student picker use the server's separate manual-attendance policy.
 class PresensiRepository {
   PresensiRepository(this._dio);
 
@@ -217,6 +221,54 @@ class PresensiRepository {
       final err = ApiResponseMapper.mapError(e);
       return ApiResult.failure(err.error ?? 'Gagal memuat statistik',
           statusCode: err.statusCode);
+    }
+  }
+
+  /// Server-scoped search: active students this staff member may record.
+  Future<ApiResult<Paginated<ManualAttendanceStudent>>> manualStudents({
+    int page = 1,
+    String search = '',
+  }) async {
+    const fallback = 'Gagal memuat siswa untuk presensi manual.';
+    try {
+      final mapped = ApiResponseMapper.map(
+        await _dio.get<dynamic>('/presensi/manual-students', queryParameters: {
+          'page': page,
+          if (search.isNotEmpty) 'search': search,
+        }),
+      );
+      if (!mapped.ok) {
+        return ApiResult.failure(
+          mapped.statusCode == 404
+              ? 'Server belum menyediakan daftar siswa untuk presensi manual.'
+              : mapped.error ?? fallback,
+          statusCode: mapped.statusCode,
+        );
+      }
+      final data = mapped.data;
+      final rows = data?['data'];
+      if (rows is! List) {
+        return ApiResult.failure(fallback, statusCode: mapped.statusCode);
+      }
+      final items = rows.map<ManualAttendanceStudent>((row) {
+        final student = row as Map;
+        return (
+          id: student['id'] as int,
+          nama: student['nama'] as String,
+          nis: '${student['nis'] ?? ''}',
+        );
+      }).toList(growable: false);
+      return ApiResult.success(
+        Paginated(
+          items: items,
+          meta: PageMeta.fromResponse(data, itemCount: items.length),
+        ),
+        statusCode: mapped.statusCode,
+      );
+    } catch (e) {
+      final error = ApiResponseMapper.mapError(e);
+      return ApiResult.failure(error.error ?? fallback,
+          statusCode: error.statusCode);
     }
   }
 
