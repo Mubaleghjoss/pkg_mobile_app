@@ -27,6 +27,19 @@ val usbQa = providers.environmentVariable("PKG_USB_QA").orNull == "1"
 val appId = "id.pkgenerus.pkgenerus_app"
 val qaSuffix = ".notifqa"
 
+// Fail closed for release, without blocking debug QA during configuration.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    val signingConfigured = keystoreProperties.isNotEmpty()
+    doFirst {
+        if (!signingConfigured) throw GradleException("Release requires android/key.properties; see docs/mobile-release.md")
+    }
+}
+
+if (!usbQa && !file("src/debug/google-services.json").isFile && !file("google-services.json").isFile) {
+    // Offline QA only. Run flutter clean before switching Firebase environments.
+    tasks.matching { it.name == "processDebugGoogleServices" }.configureEach { enabled = false }
+}
+
 if (usbQa) {
     // Never reuse normal debug Firebase resources, even on incremental builds.
     val config = file("src/usbQa/google-services.json").takeIf { it.isFile }
@@ -118,14 +131,7 @@ android {
             // APK rilis WAJIB ditandatangani keystore sendiri. Tanpa
             // key.properties build release gagal cepat, bukan diam-diam
             // memakai kunci debug (APK debug tidak boleh dibagikan ke publik).
-            signingConfig = if (keystoreProperties.isNotEmpty()) {
-                signingConfigs.getByName("release")
-            } else {
-                throw GradleException(
-                    "android/key.properties tidak ditemukan. " +
-                        "Build release butuh keystore rilis; lihat docs/mobile-release.md."
-                )
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }

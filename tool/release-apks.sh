@@ -28,9 +28,9 @@ verify() {
   stat -c '%s' "$out" > "$out.size"
 }
 base=build/app/outputs/flutter-apk
-flutter build apk --release --dart-define=PKG_API_BASE=https://pkgenerus.my.id
+flutter build apk --no-pub --release --dart-define=PKG_API_BASE=https://pkgenerus.my.id
 verify universal "$base/app-release.apk" "dist/$name"
-flutter build apk --release --split-per-abi --target-platform=android-arm,android-arm64 --dart-define=PKG_API_BASE=https://pkgenerus.my.id
+flutter build apk --no-pub --release --split-per-abi --target-platform=android-arm,android-arm64 --dart-define=PKG_API_BASE=https://pkgenerus.my.id
 for abi in arm64-v8a armeabi-v7a; do
   verify "$abi" "$base/app-$abi-release.apk" "dist/$abi/$name"
 done

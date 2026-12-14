@@ -53,3 +53,11 @@ app.*.map.json
 /android/key.properties
 *.jks
 *.keystore
+**/google-services.json
+**/GoogleService-Info.plist
+**/*firebase-adminsdk*.json
+/dist/
+/pkgenerus-android-*/
+/pkgenerus-android-*.zip
+*.sql
+*.dump
