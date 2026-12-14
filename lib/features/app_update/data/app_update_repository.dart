@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/api_config.dart';
 import '../domain/app_release.dart';
 
 class AppUpdateRepository {
@@ -65,7 +66,7 @@ class AppUpdateRepository {
   Future<PackageInfo> localInfo() => PackageInfo.fromPlatform();
 
   Future<File> downloadApk(AppRelease release, {void Function(int, int)? onProgress}) async {
-    if (!release.isValid ||
+    if (ApiConfig.staging || !release.isValid ||
         !_verifiedMetadata(release) ||
         release.downloadUrl.origin != downloadUri.origin ||
         release.downloadUrl.path != downloadUri.path) {
@@ -107,6 +108,7 @@ class AppUpdateRepository {
       RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(release.sha256 ?? '');
 
   Future<AppRelease?> latest() async {
+    if (ApiConfig.staging) return null;
     if (testUpdate) {
       return AppRelease(
         versionName: '1.5.0',

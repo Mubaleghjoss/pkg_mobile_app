@@ -11,6 +11,19 @@ class ApiConfig {
   /// Default 127.0.0.1:8010 = `php artisan serve` di laptop.
   /// Untuk emulator Android pakai 10.0.2.2 (alias host dari dalam emulator).
   /// Untuk HP fisik pakai IP LAN laptop + `artisan serve --host=0.0.0.0`.
+  static const staging = bool.fromEnvironment('PKG_STAGING');
+  static const stagingOrigin = 'https://staging.pkgenerus.my.id';
+  static bool get validEnvironment => staging
+      ? baseUrl == stagingOrigin && !usbQa && !localQa
+      : Uri.tryParse(baseUrl)?.host != Uri.parse(stagingOrigin).host;
+
+  static bool permits(Uri uri) {
+    final base = Uri.tryParse(baseUrl);
+    return validEnvironment && base != null && uri.userInfo.isEmpty &&
+        (uri.scheme == 'https' || (!staging && uri.scheme == 'http')) &&
+        uri.scheme == base.scheme && uri.host == base.host && uri.port == base.port;
+  }
+
   static const usbQa = kDebugMode && bool.fromEnvironment('PKG_USB_QA');
   static const String baseUrl = usbQa ? 'http://127.0.0.1:18760' : String.fromEnvironment(
     'PKG_API_BASE',

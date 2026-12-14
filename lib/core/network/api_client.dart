@@ -41,15 +41,14 @@ class ApiClientFactory {
     this.dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) async {
-          if (ApiConfig.usbQa) {
-            options.followRedirects = false;
-            if (options.uri.origin != ApiConfig.baseUrl) {
-              handler.reject(DioException.requestCancelled(
-                requestOptions: options,
-                reason: 'USB QA hanya mengizinkan API lokal.',
-              ));
-              return;
-            }
+          // Reject before accessing credentials, including on login requests.
+          options.followRedirects = false;
+          if (!ApiConfig.permits(options.uri)) {
+            handler.reject(DioException.requestCancelled(
+              requestOptions: options,
+              reason: 'Origin API tidak diizinkan.',
+            ));
+            return;
           }
           options.extra.remove(_usedSessionKey);
           if (_isLoginRequest(options)) {

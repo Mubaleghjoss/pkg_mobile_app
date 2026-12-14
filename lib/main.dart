@@ -5,6 +5,9 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'core/api_config.dart';
 
 import 'app/navigation/notification_focus.dart';
 import 'app/navigation/notification_navigation.dart';
@@ -18,6 +21,8 @@ import 'features/auth/application/auth_controller.dart';
 import 'features/notifications/notification_center.dart';
 
 Future<void> main() async {
+  if (!ApiConfig.validEnvironment) throw StateError('Invalid API environment');
+  if (ApiConfig.staging) SharedPreferences.setPrefix('pkg_staging.');
   WidgetsFlutterBinding.ensureInitialized();
   // WAJIB sebelum runApp: seluruh layar (Verifikasi, Materi, Quran, Tugas)
   // memformat tanggal dengan `DateFormat(..., 'id')`. Tanpa pemanggilan ini
@@ -27,7 +32,7 @@ Future<void> main() async {
   Intl.defaultLocale = 'id';
 
   runApp(const ProviderScope(child: PkgApp()));
-  unawaited(warmUpFirebaseMessaging());
+  if (!ApiConfig.staging) unawaited(warmUpFirebaseMessaging());
 }
 
 class PkgApp extends ConsumerStatefulWidget {
@@ -143,7 +148,19 @@ class _PkgAppState extends ConsumerState<PkgApp> {
     final themeMode = ref.watch(themeModeProvider);
 
     return MaterialApp.router(
-      title: 'PKG Panunggangan',
+      title: ApiConfig.staging ? 'PKG STAGING' : 'PKG Panunggangan',
+      builder: ApiConfig.staging
+          ? (context, child) => Column(children: [
+              const ColoredBox(
+                color: Colors.deepOrange,
+                child: SafeArea(bottom: false, child: Center(child: Text(
+                  'STAGING • Hanya akun uji',
+                  style: TextStyle(color: Colors.white, fontSize: 14),
+                ))),
+              ),
+              Expanded(child: child!),
+            ])
+          : null,
       themeMode: themeMode,
       debugShowCheckedModeBanner: false,
       theme: PkgTheme.light(),

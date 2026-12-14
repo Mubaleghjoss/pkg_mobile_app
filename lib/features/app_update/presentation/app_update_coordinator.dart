@@ -41,7 +41,7 @@ class _AppUpdateCoordinatorState extends State<AppUpdateCoordinator>
   }
 
   Future<void> _check() async {
-    if (ApiConfig.usbQa || ApiConfig.localQa || !mounted || _checking || _dialogOpen) return;
+    if (ApiConfig.staging || ApiConfig.usbQa || ApiConfig.localQa || !mounted || _checking || _dialogOpen) return;
     _checking = true;
     try {
       final info = await _repository.localInfo();

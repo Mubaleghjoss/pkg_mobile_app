@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api_config.dart';
 import '../core/network/api_client.dart';
 import '../core/notifications/fcm_push_service.dart';
 import '../core/notifications/local_notifications.dart';
@@ -26,6 +27,7 @@ import '../features/verifikasi/data/verifikasi_repository.dart';
 
 /// Penyimpanan sesi (secure storage + fallback memori proses).
 final sessionStoreProvider = Provider<SessionStore>((ref) {
+  if (ApiConfig.staging) return MemorySessionStore();
   return SecureSessionStore();
 });
 
@@ -126,6 +128,7 @@ final gameRepositoryProvider = Provider<GameRepository>((ref) {
 /// Notifikasi lokal perangkat. Di-override dengan [NotifikasiLokalNoop] pada
 /// test widget supaya tidak menyentuh plugin platform.
 final notifikasiLokalProvider = Provider<NotifikasiLokal>((ref) {
+  if (ApiConfig.staging) return const NotifikasiLokalNoop();
   return FlutterLocalNotifikasi();
 });
 

@@ -35,7 +35,7 @@ class _MateriVideoPlayerState extends State<MateriVideoPlayer> {
   @override
   void initState() {
     super.initState();
-    if (ApiConfig.usbQa) return;
+    if (ApiConfig.staging || ApiConfig.usbQa) return;
     _controller = WebViewController()
       // Player YouTube/Drive butuh JavaScript untuk memulai pemutaran.
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -59,7 +59,7 @@ class _MateriVideoPlayerState extends State<MateriVideoPlayer> {
 
   @override
   Widget build(BuildContext context) {
-    if (ApiConfig.usbQa) return const Text('Video nonaktif di USB QA');
+    if (ApiConfig.staging || ApiConfig.usbQa) return const Text('Video nonaktif di QA');
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: AspectRatio(

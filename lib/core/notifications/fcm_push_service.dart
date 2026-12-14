@@ -12,11 +12,12 @@ import 'local_notifications.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  if (ApiConfig.staging) return;
   // Android displays the server's generic notification. Do not post a duplicate.
   await Firebase.initializeApp();
 }
 
-bool get _supportsFcm => !ApiConfig.localQa && !kIsWeb &&
+bool get _supportsFcm => !ApiConfig.staging && !ApiConfig.localQa && !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS);
 
@@ -34,6 +35,7 @@ Future<void> warmUpFirebaseMessaging() async {
 
 Future<void> _initializeFirebaseMessaging() => _firebaseInit ??=
     Future<void>.microtask(() async {
+      if (ApiConfig.staging) return;
       try {
         await Firebase.initializeApp();
         FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);

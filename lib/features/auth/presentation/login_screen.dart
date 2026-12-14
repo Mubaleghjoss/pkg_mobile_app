@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/api_config.dart';
 import '../../../shared/widgets/animations.dart';
 import '../../../shared/widgets/pkg_logo.dart';
 import '../../../shared/widgets/pkg_ui.dart';
@@ -139,7 +140,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     // Reset validation when the account type changes.
                     key: ValueKey('id-$_account'),
                     controller: _idCtrl,
-                    autofillHints: const [AutofillHints.username],
+                    autofillHints: ApiConfig.staging ? null : const [AutofillHints.username],
                     textInputAction: TextInputAction.next,
                     keyboardType: _account == 1
                         ? TextInputType.number
@@ -156,7 +157,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   TextFormField(
                     controller: _passwordCtrl,
                     obscureText: _obscure,
-                    autofillHints: const [AutofillHints.password],
+                    autofillHints: ApiConfig.staging ? null : const [AutofillHints.password],
                     onFieldSubmitted: (_) => _submit(),
                     decoration: InputDecoration(
                       labelText: 'Password',

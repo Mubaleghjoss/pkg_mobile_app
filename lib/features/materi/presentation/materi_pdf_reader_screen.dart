@@ -146,6 +146,9 @@ class MateriPdfReaderScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (ApiConfig.staging) {
+      return Scaffold(appBar: AppBar(title: const Text('PDF nonaktif di staging')));
+    }
     final dio = ref.read(dioProvider);
     final uri = Uri.tryParse(url);
     if (uri == null || uri.host.isEmpty) {
