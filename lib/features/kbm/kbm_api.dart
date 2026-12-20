@@ -73,25 +73,48 @@ class KbmApi {
   Future<List<Json>> sessions(String month) async => rows(await _call('sessions', month: month));
   Future<List<Json>> schedule(String month) async => rows(await _call('schedule', month: month));
 
+  // Only reuse the opaque key from this session's unfiltered semester roster.
+  String? _ownLearner;
+  int? _ownTerm;
+  bool get canViewContext => operationsEnabled && (parent || const {'admin','siswa'}.contains(owner.kbmRole));
+
   Future<Json> reports(String period, DateTime day, {String? student, String? grade}) async {
+    final self = parent || owner.kbmRole == 'siswa';
+    final term = day.month <= 6 ? 1 : 2;
+    final semester = canViewContext && period == 'semester';
     if (day.year != 2027 || !const {'day','week','month','semester','year'}.contains(period) ||
         (student != null && !RegExp(r'^[a-f0-9]{64}$').hasMatch(student)) ||
         (grade != null && !grades.contains(grade)) ||
-        ((parent || owner.kbmRole == 'siswa') && (student != null || grade != null))) {
+        (self && (grade != null || student != null && (!semester || student != _ownLearner || term != _ownTerm)))) {
       throw const KbmError('Periksa pilihan laporan.');
     }
+    if (self && student == null) _ownLearner = null;
     final data = await _call('reports', query: {
       'period': period, 'date': day.toIso8601String().substring(0, 10),
       'student': ?student, 'grade': ?grade,
     }) as Json;
     final roster = rows(data['students']);
-    if (((parent || owner.kbmRole == 'siswa') && roster.length > 1) ||
+    if ((self && roster.length > 1) ||
         (student != null && (roster.length != 1 || roster.single['student'] != student))) {
       throw const KbmError('Cakupan laporan tidak sesuai.');
     }
-    final scoped = {...data}..remove('rapor');
-    if (operationsEnabled && period == 'semester' && roster.length == 1 && data.containsKey('rapor') &&
-        (parent || const {'admin','siswa'}.contains(owner.kbmRole))) {
+    final scoped = {...data}..remove('rapor')..remove('verified_context');
+    if (!semester || roster.length != 1) return scoped;
+    if (self && student == null && _opaque(roster.single['student'])) {
+      _ownLearner = roster.single['student'];
+      _ownTerm = term;
+    }
+    final context = data['verified_context'];
+    if (student != null && context is Json) {
+      const fields = ['quran_days', 'task_days', 'linked_characters', 'net_task_points'];
+      final values = <String, int?>{};
+      for (final key in fields) {
+        final value = context[key];
+        values[key] = value is int && (key == 'net_task_points' || value >= 0) ? value : null;
+      }
+      scoped['verified_context'] = values;
+    }
+    if (data.containsKey('rapor')) {
       final card = data['rapor'];
       if (card == null || _validCard(card, day, roster.single['student'], owner.kbmRole == 'admin') &&
           card['summary']['from'] == data['from'] && card['summary']['to'] == data['to']) {

@@ -20,6 +20,9 @@ void main() {
   const lesson = {'id': id, 'date': '2027-01-01', 'semester': 2, 'start_time': '19:30',
     'end_time': '21:00', 'teacher': 'Pengajar', 'rombel': 'smp', 'targets': [], 'can_submit': true};
   late List<RequestOptions> sent;
+  bool offline = false;
+  double scale = 1;
+  setUp(() { offline = false; scale = 1; });
   Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false, bool short = false}) async {
     const target = {'grade': 'smp_7', 'pos': 'quran', 'key': 'k', 'title': 'Mad'};
     final row = <String, dynamic>{...lesson, if (preplan) 'can_submit': false,
@@ -36,6 +39,10 @@ void main() {
     bool entered = false;
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
       sent.add(o);
+      if (offline) {
+        h.reject(DioException(requestOptions: o, type: DioExceptionType.receiveTimeout, message: 'private-error'));
+        return;
+      }
       const score = {'possible':2, 'assessed':1, 'coverage':0.5, 'mastery_mean':2, 'rotation':1,
         'remedial':1, 'murojaah':0, 'overdue':1};
       final single = role == 'ortu' || role == 'siswa' || o.queryParameters['student'] != null;
@@ -48,6 +55,8 @@ void main() {
         '/kbm/sessions/$id/duty' => <String,dynamic>{'records':[if (entered) <String,dynamic>{'teacher':'d'*64,'in':'19:30','out':null}],
           if (role == 'admin') 'choices':[]},
         '/kbm/reports' => <String,dynamic>{'from':from,'to':to,'as_of':'2027-01-11','unmapped':0,
+          'verified_context': <String,dynamic>{'quran_days':0, 'task_days':null, 'linked_characters':2,
+            'net_task_points':-5, 'private':'secret'},
           if (semester && single) 'rapor':<String,dynamic>{'id':id,'status':role == 'admin' ? 'draft' : 'verified',
             'summary':<String,dynamic>{'from':from,'to':to,
               'student':<String,dynamic>{...score,'student':'a'*64,'name':'Ayu','grade':'smp_7'},
@@ -78,7 +87,9 @@ void main() {
     await tester.pumpWidget(ProviderScope(overrides: [
       authControllerProvider.overrideWith(() => _Auth(user)),
       sessionStoreProvider.overrideWithValue(store), dioProvider.overrideWithValue(dio),
-    ], child: MaterialApp(home: role == 'ortu' ? const ParentKbmReport() : const KbmScreen())));
+    ], child: MaterialApp(builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)), child: child!),
+      home: role == 'ortu' ? const ParentKbmReport() : const KbmScreen())));
     await tester.pumpAndSettle();
   }
 
@@ -121,6 +132,60 @@ void main() {
     expect(find.textContaining('Dwi'), findsNothing);
     await tap(tester, find.text('Kembali ke daftar siswa'));
     expect(sent.last.queryParameters, query);
+  });
+
+  for (final role in ['siswa','ortu','admin','teacher','guru']) {
+    testWidgets('$role semester context requires explicit eligible selection', (tester) async {
+      await mount(tester, role);
+      if (role != 'ortu') await tap(tester, find.text('Laporan KBM'));
+      await tap(tester, find.text('Semester'));
+      expect(find.text('Aktivitas terverifikasi'), findsNothing);
+      final self = role == 'siswa' || role == 'ortu';
+      final select = self ? find.text('Lihat aktivitas terverifikasi') : find.textContaining('Ayu');
+      await tester.scrollUntilVisible(select, 150);
+      await tap(tester, select);
+      expect(sent.last.queryParameters['student'], 'a' * 64);
+      if (!self && role != 'admin') {
+        expect(find.text('Aktivitas terverifikasi'), findsNothing);
+        return;
+      }
+      expect(find.text('Hari membaca Al-Qur’an: 0'), findsOneWidget);
+      expect(find.text('Pasangan tugas PKG dan tanggal: —'), findsOneWidget);
+      expect(find.text('Karakter aktif terkait: 2'), findsOneWidget);
+      expect(find.text('Poin bersih tugas: -5'), findsOneWidget);
+      expect(find.textContaining('secret'), findsNothing);
+      expect(find.textContaining('a' * 64), findsNothing);
+      await tap(tester, find.text('Bulan'));
+      expect(sent.last.queryParameters.containsKey('student'), !self);
+      expect(find.text('Aktivitas terverifikasi'), findsNothing);
+    });
+  }
+
+  testWidgets('narrow phone, large text and timeout clear stale context until retry', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    scale = 2;
+    await mount(tester, 'ortu');
+    await tap(tester, find.text('Semester'));
+    final select = find.text('Lihat aktivitas terverifikasi');
+    await tester.scrollUntilVisible(select, 120);
+    await tap(tester, select);
+    final points = find.text('Poin bersih tugas: -5');
+    await tester.scrollUntilVisible(points, 150);
+    expect(tester.takeException(), isNull);
+    final refresh = find.byTooltip('Muat ulang');
+    await tester.scrollUntilVisible(refresh, -150);
+    offline = true;
+    await tap(tester, refresh);
+    await tester.scrollUntilVisible(find.byIcon(Icons.info_outline), 120);
+    expect(find.textContaining('Periksa koneksi'), findsOneWidget);
+    expect(find.textContaining('private-error'), findsNothing);
+    expect(find.text('Aktivitas terverifikasi'), findsNothing);
+    offline = false;
+    await tap(tester, refresh);
+    await tester.scrollUntilVisible(points, 150);
+    expect(tester.takeException(), isNull);
+    expect(sent.every((o) => o.method == 'GET' && o.path == '/kbm/reports'), isTrue);
   });
 
   testWidgets('shared calendar never opens a room', (tester) async {

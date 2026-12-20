@@ -74,6 +74,32 @@ void main() {
     expect(sent, hasLength(2));
   });
 
+  test('semester context is scoped, optional and limited to integer fields', () async {
+    final user = account('siswa');
+    await store.write(user);
+    final api = KbmApi(dio, store, user);
+    final day = DateTime(2027, 1, 4);
+    final key = 'a' * 64;
+    final data = <String,dynamic>{'students':[<String,dynamic>{'student':key}],
+      'verified_context': <String,dynamic>{'quran_days':-1, 'task_days':'private',
+        'linked_characters':null, 'net_task_points':0, 'secret':'private'}};
+    response = {'role':'siswa','data':data};
+    Future<Json> selected() => api.reports('semester', day, student:key);
+    await expectLater(selected(), throwsA(isA<KbmError>()));
+    expect((await api.reports('semester', day)).containsKey('verified_context'), isFalse);
+    await expectLater(api.reports('semester', day, student:'b' * 64), throwsA(isA<KbmError>()));
+    await expectLater(api.reports('semester', DateTime(2027,7), student:key), throwsA(isA<KbmError>()));
+    expect(sent, hasLength(1));
+    expect((await selected())['verified_context'], {'quran_days':null,'task_days':null,
+      'linked_characters':null,'net_task_points':0});
+    data.remove('verified_context');
+    expect((await selected()).containsKey('verified_context'), isFalse);
+    data['verified_context'] = null;
+    expect((await selected()).containsKey('verified_context'), isFalse);
+    data['students'] = [<String,dynamic>{'student':'b' * 64}];
+    await expectLater(selected(), throwsA(isA<KbmError>()));
+  });
+
   test('Guru allowlist matches method and whole route; no progress or admin calls', () async {
     final user = account('guru');
     await store.write(user);

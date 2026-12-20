@@ -32,6 +32,7 @@ class _ReportsState extends State<_Reports> {
   static const actions = {'rotation':'Giliran penilaian', 'remedial':'Remedial', 'murojaah':'Murojaah'};
   late DateTime day = _wib.year == 2027 && _wib.month == widget.month
       ? DateTime(2027, widget.month, _wib.day) : DateTime(2027, widget.month);
+  late final api = widget.api;
   String period = 'month';
   String? student, error;
   Json? data;
@@ -65,7 +66,7 @@ class _ReportsState extends State<_Reports> {
               'Status belum pasti. Periksa rapor terbaru sebelum mengulang.';
         }
       }
-      if (mounted) data = await widget.api.reports(period, day, student: learner);
+      if (mounted) data = await api.reports(period, day, student: learner);
     } catch (e) {
       error = kbmMessage(e);
     } finally {
@@ -77,8 +78,9 @@ class _ReportsState extends State<_Reports> {
     final selected = await showDatePicker(context: context, initialDate: day, firstDate: DateTime(2027),
         lastDate: DateTime(2027, 12, 31), helpText: 'Tanggal acuan WIB', cancelText: 'Batal', confirmText: 'Pilih');
     if (selected == null || !mounted) return;
+    final sameTerm = (selected.month <= 6) == (day.month <= 6);
     day = selected;
-    await load(learner: student);
+    await load(learner: sameTerm || api.owner.kbmRole == 'admin' || !api.canViewContext ? student : null);
   }
 
   String number(num value) => value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '').replaceAll('.', ',');
@@ -138,6 +140,25 @@ class _ReportsState extends State<_Reports> {
     ];
   }
 
+  Widget verifiedContext(Json result, Json values) {
+    String count(String key) => values[key]?.toString() ?? '—';
+    final future = (result['as_of'] as String).compareTo(result['from']) < 0;
+    return Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Aktivitas terverifikasi', style: Theme.of(context).textTheme.titleMedium),
+        Text(future ? 'Semester belum dimulai.' : '${result['from']} – ${result['as_of']} • WIB'),
+        const Text('Status terkini • bukan nilai atau bagian rapor. — berarti data tidak tersedia.'),
+        const SizedBox(height: 8),
+        Text('Hari membaca Al-Qur’an: ${count('quran_days')}'),
+        Text('Pasangan tugas PKG dan tanggal: ${count('task_days')}'),
+        Text('Karakter aktif terkait: ${count('linked_characters')}'),
+        Text('Poin bersih tugas: ${count('net_task_points')}'),
+        const Text('Setiap tanggal baca dan setiap tugas per tanggal dihitung sekali. '
+            'Karakter terkait saat pengiriman bukan tugas tambahan. '
+            'Poin hanya dari transaksi tugas dalam rentang ini, bukan saldo.'),
+      ])));
+  }
+
   List<Widget> summary(Json result) {
     final m = result['metrics'] as Json;
     final roster = _items(result['students']);
@@ -148,8 +169,16 @@ class _ReportsState extends State<_Reports> {
       Text('${result['from']} – ${result['to']} • WIB'),
       if (roster.length == 1) PkgSectionTitle('${roster.single['name']} • ${_grade(roster.single['grade'])}'),
       if (groups.isEmpty && roster.isEmpty) const Text('Belum ada data untuk periode ini.'),
-      if (operationsEnabled && period == 'semester' && roster.length == 1 &&
-          (widget.api.parent || const {'admin','siswa'}.contains(widget.api.owner.kbmRole))) ...semester(result, roster.single),
+      if (api.canViewContext && period == 'semester' && roster.length == 1) ...[
+        if (student == null && roster.single['student'] is String &&
+            RegExp(r'^[a-f0-9]{64}$').hasMatch(roster.single['student']))
+          OutlinedButton(onPressed: () => load(learner: roster.single['student']),
+            child: const Text('Lihat aktivitas terverifikasi')),
+        if (student != null && result['verified_context'] is Json)
+          verifiedContext(result, result['verified_context'])
+        else if (student != null) const Text('Aktivitas terverifikasi belum tersedia.'),
+        ...semester(result, roster.single),
+      ],
       Card(child: ListTile(title: Text(teaching(m)), subtitle: Text(scores(m)))),
       Text('Saran per ${result['as_of']} • bukan ketetapan'),
       Text(suggestions(m)),
@@ -192,7 +221,7 @@ class _ReportsState extends State<_Reports> {
         selected: period == p.key, onSelected: busy ? null : (_) {
           if (period == p.key) return;
           period = p.key;
-          load(learner: student);
+          load(learner: api.parent || api.owner.kbmRole == 'siswa' ? null : student);
         })]),
       Row(children: [Expanded(child: TextButton.icon(onPressed: busy ? null : pickDay,
         icon: const Icon(Icons.calendar_month), label: Text('${_date(day.toIso8601String())} 2027'))),
