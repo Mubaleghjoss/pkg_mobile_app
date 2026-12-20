@@ -11,6 +11,7 @@ public final class StagingActivity extends FlutterActivity {
     @Override public void configureFlutterEngine(@NonNull FlutterEngine engine) {
         // Deliberately bypass GeneratedPluginRegistrant and production method channels.
         engine.getPlugins().add(new SharedPreferencesPlugin());
+        engine.getPlugins().add(new com.it_nomads.fluttersecurestorage.FlutterSecureStoragePlugin());
         engine.getPlugins().add(new io.flutter.plugins.flutter_plugin_android_lifecycle.FlutterAndroidLifecyclePlugin());
         engine.getPlugins().add(new io.flutter.plugins.camerax.CameraAndroidCameraxPlugin());
         engine.getPlugins().add(new com.baseflow.geolocator.GeolocatorPlugin());

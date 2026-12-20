@@ -27,8 +27,7 @@ import '../features/verifikasi/data/verifikasi_repository.dart';
 
 /// Penyimpanan sesi (secure storage + fallback memori proses).
 final sessionStoreProvider = Provider<SessionStore>((ref) {
-  if (ApiConfig.staging) return MemorySessionStore();
-  return SecureSessionStore();
+  return SecureSessionStore(staging: ApiConfig.staging);
 });
 
 /// `Dio` tunggal untuk seluruh aplikasi.

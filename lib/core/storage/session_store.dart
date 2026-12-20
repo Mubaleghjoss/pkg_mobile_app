@@ -214,12 +214,13 @@ abstract class SessionStore {
 }
 
 class SecureSessionStore extends SessionStore {
-  SecureSessionStore({FlutterSecureStorage? storage})
-      : _secure = storage ?? const FlutterSecureStorage(
+  SecureSessionStore({FlutterSecureStorage? storage, bool staging = false})
+      : _key = staging ? 'pkg_staging_auth_session_v1' : 'pkg_auth_session_v1',
+        _secure = storage ?? const FlutterSecureStorage(
           aOptions: AndroidOptions(resetOnError: false),
         );
 
-  static const _key = 'pkg_auth_session_v1';
+  final String _key;
 
   final FlutterSecureStorage _secure;
   bool _fallback = false;

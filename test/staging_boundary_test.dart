@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:pkgenerus_app/features/materi/presentation/materi_pdf_reader_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:pkgenerus_app/app/providers.dart';
 import 'package:pkgenerus_app/core/api_config.dart';
 import 'package:pkgenerus_app/core/network/api_client.dart';
@@ -64,11 +65,29 @@ void main() {
       text = '<html>';
       await expectLater(loadStagingPdf(dio, path, CancelToken()), throwsFormatException);
     });
-    test('staging has no persistent session, notifications or updater', () async {
+    test('staging persists only its own secure session until logout', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      FlutterSecureStorage.setMockInitialValues({});
+      const guru = AuthSession(token: 'synthetic', expiresAt: null,
+          username: 'uji', role: 'guru', permissions: []);
+      final first = ProviderContainer();
+      await first.read(sessionStoreProvider).write(guru);
+      first.dispose();
+      expect(await SecureSessionStore().read(), isNull);
+      final reopened = ProviderContainer();
+      addTearDown(reopened.dispose);
+      final store = reopened.read(sessionStoreProvider);
+      expect((await store.read())?.toJson(), guru.toJson());
+      await store.clear();
+      final afterLogout = ProviderContainer();
+      addTearDown(afterLogout.dispose);
+      expect(await afterLogout.read(sessionStoreProvider).read(), isNull);
+    });
+    test('staging disables notifications and updater', () async {
       final scope = ProviderContainer();
       addTearDown(scope.dispose);
       expect(ApiConfig.baseUrl, 'https://staging.pkgenerus.my.id');
-      expect(scope.read(sessionStoreProvider), isA<MemorySessionStore>());
+      expect(scope.read(sessionStoreProvider), isA<SecureSessionStore>());
       expect(scope.read(notifikasiLokalProvider), isA<NotifikasiLokalNoop>());
       expect(await AppUpdateRepository().latest(), isNull);
     });
