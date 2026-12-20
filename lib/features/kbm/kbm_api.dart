@@ -9,6 +9,7 @@ import '../../core/network/api_client.dart';
 import '../../core/storage/session_store.dart';
 
 part 'operations_api.dart';
+part 'attendance_api.dart';
 part 'extensions_api.dart';
 part 'academic_api.dart';
 
@@ -49,10 +50,12 @@ class KbmApi {
 
   Future<dynamic> _call(String path, {String method = 'GET', Json? body, String? month, Json? query}) async {
     final reports = (path == 'reports' || operationsEnabled && path == 'reminders') && method == 'GET';
+    final attendance = operationsEnabled && owner.isGuru &&
+        (path == 'attendance' || path.startsWith('attendance/'));
     final snapshot = await store.readSnapshot();
     if (snapshot == null || !identical(snapshot.session, owner) || owner.isExpired ||
         (owner.kbmRole == null && !(parent && reports)) || (owner.isGuru && owner.mustChangePassword) ||
-        (!reports && path != 'schedule' && !path.startsWith('sessions') && owner.kbmRole != 'admin')) {
+        (!reports && !attendance && path != 'schedule' && !path.startsWith('sessions') && owner.kbmRole != 'admin')) {
       throw const KbmError('Sesi tidak sesuai. Silakan masuk kembali.');
     }
     final response = await dio.request<dynamic>('/kbm/$path', data: body,
@@ -110,7 +113,18 @@ class KbmApi {
         (student != null && (roster.length != 1 || roster.single['student'] != student))) {
       throw const KbmError('Cakupan laporan tidak sesuai.');
     }
-    final scoped = {...data}..remove('rapor')..remove('verified_context');
+    final scoped = {...data}..remove('rapor')..remove('verified_context')..remove('coaching');
+    if (operationsEnabled && student != null && data['coaching'] is List) {
+      scoped['coaching'] = [for (final step in (data['coaching'] as List).whereType<Json>())
+        if ((const {'task','closed','assessment'}.contains(step['source']) ||
+            semester && const {'quran_days','task_days'}.contains(step['source']) &&
+                data['verified_context'] is Json && data['verified_context'][step['source']] is int &&
+                data['verified_context'][step['source']] > 0) &&
+            ['title','reason','action'].every((k) => step[k] is String) &&
+            (step['due'] == null || step['due'] is String))
+          <String,dynamic>{for (final k in ['source','title','reason','action','due','target']) k:step[k]},
+      ];
+    }
     if (!semester || roster.length != 1) return scoped;
     if (self && student == null && _opaque(roster.single['student'])) {
       _ownLearner = roster.single['student'];

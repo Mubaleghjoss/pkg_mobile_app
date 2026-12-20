@@ -63,15 +63,21 @@ class ApiClientFactory {
           final session = snapshot?.session;
           final duty = RegExp(r'^/kbm/sessions/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/duty$').hasMatch(options.path) &&
               (ApiConfig.localQa || ApiConfig.staging);
+          final body = options.data;
+          final attendance = (ApiConfig.localQa || ApiConfig.staging) &&
+              RegExp(r'^/kbm/attendance/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$').hasMatch(options.path) &&
+              body is Map && body['version'] is String && RegExp(r'^[a-f0-9]{64}$').hasMatch(body['version']) &&
+              (body['action'] == 'out' && body.length == 2 || body['action'] == 'correct' &&
+                  body.length == 5 && ['in','out','reason'].every((k) => body[k] is String));
           final blockedGuru = session != null && session.isGuru &&
               !(options.method == 'GET' && options.path == '/me') &&
               !(options.method == 'POST' && const {'/logout', '/change-password'}.contains(options.path)) &&
               (session.mustChangePassword || !switch (options.method) {
                 'POST' => options.path == '/refresh',
-                'GET' => duty || ((ApiConfig.localQa || ApiConfig.staging) && options.path == '/kbm/reminders') ||
+                'GET' => duty || ((ApiConfig.localQa || ApiConfig.staging) && const {'/kbm/reminders','/kbm/attendance'}.contains(options.path)) ||
                     options.path == '/kbm/schedule' || options.path == '/kbm/reports' ||
                     RegExp(r'^/kbm/sessions(?:/[\w-]+(?:/room)?)?$').hasMatch(options.path),
-                'PUT' => (duty && options.data is Map && (options.data as Map).length == 1 &&
+                'PUT' => attendance || (duty && options.data is Map && (options.data as Map).length == 1 &&
                     const {'in', 'out'}.contains(options.data['action'])) || RegExp(r'^/kbm/sessions/[\w-]+/(room|journal)$').hasMatch(options.path),
                 _ => false,
               });

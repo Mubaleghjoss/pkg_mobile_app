@@ -23,7 +23,7 @@ void main() {
   bool offline = false;
   double scale = 1;
   setUp(() { offline = false; scale = 1; });
-  Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false, bool short = false}) async {
+  Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false, bool short = false, bool phase = false}) async {
     const target = {'grade': 'smp_7', 'pos': 'quran', 'key': 'k', 'title': 'Mad'};
     final row = <String, dynamic>{...lesson, if (preplan) 'can_submit': false,
       if (preplan) 'room':{'name':'Barat','capacity':24},
@@ -54,7 +54,12 @@ void main() {
       final from = lateTerm ? '2027-07-01' : '2027-01-01';
       final to = lateTerm ? '2027-12-31' : semester ? '2027-06-30' : '2027-01-31';
       final data = switch (o.path) {
-        '/kbm/reminders' => [<String,dynamic>{'name':'Ana','grade':'smp_7','student':'a'*64,'target':'b'*64,
+        '/kbm/attendance' => <String,dynamic>{'page':1,'more':false,'records':[<String,dynamic>{
+          'lesson':id,'teacher':'a'*64,'version':'b'*64,'in':'2027-01-04 19:30:00','original_in':'2027-01-04 19:30:00',
+          'start':'2027-01-04 19:30:00','end':'2027-01-04 21:00:00',
+          'history':[if (role == 'admin') <String,dynamic>{'id':id,'status':'pending','reason':'Lupa keluar',
+            'before_in':'2027-01-04 19:30:00','in':'2027-01-04 19:30:00','out':'2027-01-04 20:30:00','requested_at':'2027-01-05 09:00:00'}]}]},
+        '/kbm/reminders' => [<String,dynamic>{if (phase) ...{'timing':'late','scheduled':true},'name':'Ana','grade':'smp_7','student':'a'*64,'target':'b'*64,
           'title':'MURAJA’AH hafalan surat','kind':'hafalan_30','due':'2028-01-02','overdue':true,
           'contacted':false,'lesson':id,'task':id,'date':'2027-12-03','assessment':'c'*64,
           'action':role == 'guru' ? 'complete' : 'contact'}],
@@ -62,6 +67,7 @@ void main() {
         '/kbm/sessions/$id/duty' => <String,dynamic>{'records':[if (entered) <String,dynamic>{'teacher':'d'*64,'in':'19:30','out':null}],
           if (role == 'admin') 'choices':[]},
         '/kbm/reports' => <String,dynamic>{'from':from,'to':to,'as_of':'2027-01-11','unmapped':0,
+          if (phase && single) 'coaching':[<String,dynamic>{'source':'task','title':'Latihan uji','reason':'Uji','action':'Baca ulang'}],
           'verified_context': <String,dynamic>{'quran_days':0, 'task_days':null, 'linked_characters':2,
             'net_task_points':-5, 'private':'secret'},
           if (semester && single) 'rapor':<String,dynamic>{'id':id,'status':role == 'admin' ? 'draft' : 'verified',
@@ -86,6 +92,10 @@ void main() {
         '/kbm/drafts/$id' || '/kbm/drafts' => {'id': o.method == 'GET' ? id : '22345678-1234-1234-1234-123456789012',
           'status': 'draft', 'publishable': true, 'semester': 2,
           'start_time': '19:30', 'excluded_dates': [], 'gaps': [],
+          if (phase) 'coverage':<String,dynamic>{'meeting_days':1,'needs_review':true,'schedule_ready':true,
+            'grades':[<String,dynamic>{'grade':'smp_7','positions':[<String,dynamic>{'pos':'quran','minutes':30,
+              'meetings':1,'assigned_meetings':1,'parts':2,'targets':1,'requires_sharing':true,
+              'issues':[<String,dynamic>{'code':'missing_reference','target':'k','title':'Mad'}]}]}]},
           'teachers':[{'name':'Calon','key':'a' * 64}],
           'sessions': [if (!short) lesson else <String,dynamic>{...row, 'editable':true,
             'slot':'2027-01-01@19:30@k7-8', 'targets':[<String,dynamic>{...target,'piece':'b' * 64}]}]},
@@ -97,7 +107,7 @@ void main() {
     await tester.pumpWidget(ProviderScope(overrides: [
       authControllerProvider.overrideWith(() => _Auth(user)),
       sessionStoreProvider.overrideWithValue(store), dioProvider.overrideWithValue(dio),
-    ], child: MaterialApp(builder: (context, child) => MediaQuery(
+    ], child: MaterialApp(theme: phase && role == 'admin' ? ThemeData.dark() : ThemeData.light(), builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)), child: child!),
       home: role == 'ortu' ? const ParentKbmReport() : const KbmScreen())));
     await tester.pumpAndSettle();
@@ -109,6 +119,48 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  for (final role in ['guru','admin','teacher','siswa']) {
+    testWidgets('$role compact large text attendance gates and history', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(340,620));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      scale = 1.6;
+      await mount(tester,role,phase:true);
+      if (role == 'guru' || role == 'admin') {
+        await tap(tester,find.text('Presensi guru'));
+        expect(find.textContaining('Tugas terbuka'),findsOneWidget);
+        await tap(tester,find.text(role == 'admin' ? 'Setujui' : 'Ajukan koreksi'));
+        expect(find.text(role == 'admin' ? 'Catatan untuk guru' : 'Alasan'),findsOneWidget);
+        expect(find.text(role == 'admin' ? 'Ajukan koreksi' : 'Setujui'),findsNothing);
+      } else {
+        expect(find.text('Presensi guru'),findsNothing);
+      }
+      expect(tester.takeException(),isNull);
+    });
+  }
+
+  testWidgets('Pamong opens scheduled task semester with scoped coaching', (tester) async {
+    await mount(tester,'teacher',phase:true);
+    await tap(tester,find.textContaining('1 terlambat'));
+    expect(find.textContaining('Terjadwal'),findsOneWidget);
+    await tap(tester,find.text('Buka rekap semester'));
+    expect(sent.last.queryParameters,{'period':'semester','date':'2027-12-03','student':'a'*64});
+    expect(find.text('Latihan uji'),findsOneWidget);
+    await tap(tester,find.text('Tutup rekap pengingat'));
+    expect(find.text('Latihan uji'),findsNothing);
+  });
+
+  testWidgets('coverage opens exact target in original class', (tester) async {
+    await mount(tester,'admin',short:true,phase:true);
+    await tap(tester,find.text('Rencanakan semester'));
+    await tester.scrollUntilVisible(find.byType(TextField),200);
+    await tester.enterText(find.byType(TextField),id);
+    await tap(tester,find.text('Buka kembali draf'));
+    await tap(tester,find.text('Cakupan kurikulum'));
+    await tap(tester,find.text('Kelas SMP 7'));
+    await tap(tester,find.textContaining('Buka target • SMP 7'));
+    expect(find.textContaining('Rujukan manual, belum diverifikasi'),findsOneWidget);
+  });
 
   for (final role in ['teacher','guru','ortu']) {
     testWidgets('$role automatic reminders render legacy terms and enforce actions', (tester) async {

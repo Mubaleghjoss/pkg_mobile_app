@@ -19,6 +19,8 @@ part 'planning.dart';
 part 'academic.dart';
 part 'room.dart';
 part 'duty.dart';
+part 'attendance.dart';
+part 'coverage.dart';
 part 'evidence.dart';
 part 'reports.dart';
 part 'reminders.dart';
@@ -60,7 +62,7 @@ class KbmScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final auth = ref.watch(authControllerProvider);
     final owner = auth.session;
-    if (!auth.isAuthenticated || owner == null || owner.kbmRole == null) return const SizedBox.shrink();
+    if (!auth.isAuthenticated || owner == null || owner.isExpired || owner.kbmRole == null) return const SizedBox.shrink();
     return _Workspace(key: ObjectKey(owner), api: KbmApi(ref.watch(dioProvider),
         ref.watch(sessionStoreProvider), owner));
   }
@@ -82,7 +84,7 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
   String group = 'Semua';
   List<Json> sessions = [];
   Json? detail;
-  bool planning = false, reporting = false, busy = false;
+  bool planning = false, reporting = false, attendance = false, busy = false;
   String? error;
   final passwords = List.generate(3, (_) => TextEditingController());
   Timer? timer;
@@ -153,7 +155,7 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
 
   void back() {
     if (busy) return;
-    setState(() { detail = null; planning = false; reporting = false; });
+    setState(() { detail = null; planning = false; reporting = false; attendance = false; });
     load();
   }
 
@@ -176,7 +178,7 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
 
   @override
   Widget build(BuildContext context) {
-    final nested = planning || reporting || detail != null;
+    final nested = planning || attendance || reporting || detail != null;
     return PopScope(
       canPop: !nested,
       onPopInvokedWithResult: (popped, _) { if (!popped && nested) back(); },
@@ -186,7 +188,7 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
           leading: nested ? BackButton(onPressed: back) : owner.isGuru ? null : BackButton(onPressed: () {
             if (context.canPop()) { context.pop(); } else { context.go('/'); }
           }),
-          title: Text(reporting ? 'Laporan KBM' : planning ? 'Rencana semester' : detail != null ? 'Detail KBM' : owner.isGuru ? 'Ruang Guru' : 'KBM 2027'),
+          title: Text(attendance ? 'Presensi guru' : reporting ? 'Laporan KBM' : planning ? 'Rencana semester' : detail != null ? 'Detail KBM' : owner.isGuru ? 'Ruang Guru' : 'KBM 2027'),
           actions: [
             if (owner.isGuru && !locked && !nested) IconButton(tooltip: 'Perpanjang sesi',
               onPressed: busy ? null : () => run(() async {
@@ -198,7 +200,7 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
               onPressed: busy ? null : () => run(ref.read(authControllerProvider.notifier).logout)),
           ],
         ),
-        body: SafeArea(child: _ReminderPanel(api: api, enabled: !locked, child: reporting ? _Reports(api: api, month: month) : planning ? _Planning(api: api, close: back) : LayoutBuilder(builder: (_, size) => ListView(
+        body: SafeArea(child: _ReminderPanel(api: api, enabled: !locked, child: attendance ? _Attendance(api) : reporting ? _Reports(api: api, month: month) : planning ? _Planning(api: api, close: back) : LayoutBuilder(builder: (_, size) => ListView(
           key: ValueKey(detail?['id']), padding: pkgPagePadding(size.maxWidth, maxWidth: 760),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
@@ -236,6 +238,11 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
         timer?.cancel();
         setState(() => reporting = true);
       }, icon: const Icon(Icons.insights), label: const Text('Laporan KBM')),
+      if (operationsEnabled && const {'guru','admin'}.contains(owner.kbmRole))
+        OutlinedButton.icon(onPressed: busy ? null : () {
+          timer?.cancel();
+          setState(() => attendance = true);
+        }, icon: const Icon(Icons.history), label: const Text('Presensi guru')),
       Wrap(spacing: 8, children: [for (final all in [false, true]) ChoiceChip(
         label: Text(all ? 'Semua jadwal' : owner.kbmRole == 'teacher' ? 'Binaan saya' : 'Sesi saya'),
         selected: shared == all, onSelected: busy ? null : (_) {

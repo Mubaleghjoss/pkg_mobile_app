@@ -34,6 +34,62 @@ void main() {
     }));
   });
 
+  test('attendance isolates roles, exact mutations and old sessions', () async {
+    const id = '12345678-1234-1234-1234-123456789012';
+    const start = '2027-01-04 19:30:00', end = '2027-01-04 20:30:00';
+    final row = <String,dynamic>{'lesson':id,'teacher':'a'*64,'version':'b'*64,
+      'start':start,'end':end,'in':start,'original_in':start,'history':[]};
+    final event = <String,dynamic>{'id':id,'status':'pending'};
+    for (final role in ['teacher','siswa','ortu']) {
+      final user = account(role);
+      await store.write(user);
+      await expectLater(KbmApi(dio,store,user).attendance(), throwsA(isA<KbmError>()));
+    }
+    expect(sent,isEmpty);
+    final guru = account('guru');
+    await store.write(guru);
+    final api = KbmApi(dio,store,guru);
+    response = {'data':{'page':2,'more':false,'records':[row]}};
+    await api.attendance(page:2);
+    expect(sent.single.queryParameters, {'page':2});
+    await expectLater(api.reviewAttendance(event, approve:true,note:'uji'),throwsA(isA<KbmError>()));
+    await expectLater(api.submitAttendance(row,start:end,end:start,reason:'uji'),throwsA(isA<KbmError>()));
+    response = {'data':{'status':'closed','out':end}};
+    await api.submitAttendance(row);
+    expect(sent.last.data,{'action':'out','version':'b'*64});
+    response = {'data':event};
+    await api.submitAttendance(row,start:start,end:end,reason:' uji ');
+    expect(sent.last.data,{'action':'correct','version':'b'*64,'in':start,'out':end,'reason':'uji'});
+    final admin = account('admin');
+    await store.write(admin);
+    await expectLater(api.attendance(),throwsA(isA<KbmError>()));
+    final review = KbmApi(dio,store,admin);
+    await expectLater(review.submitAttendance(row),throwsA(isA<KbmError>()));
+    response = {'data':{'id':id,'status':'rejected'}};
+    await review.reviewAttendance(event,approve:false,note:' tinjau ');
+    expect(sent.last.path,'/kbm/attendance/corrections/$id');
+    expect(sent.last.data,{'action':'reject','note':'tinjau'});
+    expect(sent, hasLength(4));
+  });
+
+  test('Pamong filtered queue keeps upcoming tasks read-only and strips private context', () async {
+    final user = account('teacher');
+    await store.write(user);
+    final api = KbmApi(dio,store,user);
+    const id = '12345678-1234-1234-1234-123456789012';
+    response = {'role':'teacher','data':[<String,dynamic>{'student':'a'*64,'name':'Uji','grade':'smp_7',
+      'target':'b'*64,'assessment':'c'*64,'task':id,'lesson':id,'date':'2027-01-04','due':'2027-01-05',
+      'overdue':false,'contacted':false,'timing':'upcoming','title':'Uji','action':'contact','kind':'hafalan_30'}]};
+    final feed = await api.reminders(student:'a'*64,window:'upcoming',state:'pending');
+    expect(sent.single.queryParameters,{'student':'a'*64,'window':'upcoming','state':'pending'});
+    expect(feed.single['scheduled'],false);
+    await expectLater(api.handleReminder(feed.single),throwsA(isA<KbmError>()));
+    response = {'role':'teacher','data':{'students':[<String,dynamic>{'student':'a'*64}],
+      'coaching':[for (final s in ['task','quran_days']) <String,dynamic>{'source':s,'title':'Uji','reason':'A','action':'B'}]}};
+    expect((await api.reports('semester',DateTime(2027)))['coaching'],isNull);
+    expect((await api.reports('semester',DateTime(2027),student:'a'*64))['coaching'],hasLength(1));
+  });
+
   test('Guru login is clean; forced password survives persistence and blocks staff, refresh and KBM', () async {
     await store.write(account('admin'));
     response = {'user': {'role': 'guru', 'must_change_password': true}, 'token': 'next'};

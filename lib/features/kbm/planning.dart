@@ -317,6 +317,8 @@ class _PlanningState extends State<_Planning> {
       if (excluded.isNotEmpty) Text(excluded.map(_date).join(', ')),
       const Text('Salin UUID untuk membuka draf ini kembali:'),
       SelectableText(uuid.text),
+      if (operationsEnabled && data['coverage'] is Json)
+        _Coverage(this, data['coverage'], sessions, editable: !published && !attempted, key: ValueKey(uuid.text)),
       if (published) ...[
         const PkgSectionTitle('Jadwal sudah diterbitkan'),
         FilledButton(onPressed: widget.close, child: const Text('Lihat jadwal')),

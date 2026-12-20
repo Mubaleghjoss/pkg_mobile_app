@@ -21,7 +21,8 @@ class ParentKbmReport extends ConsumerWidget {
 }
 
 class _Reports extends StatefulWidget {
-  const _Reports({required this.api, required this.month});
+  const _Reports({super.key, required this.api, required this.month, this.focus});
+  final Json? focus;
   final KbmApi api;
   final int month;
   @override
@@ -58,10 +59,15 @@ class _ReportsState extends State<_Reports> {
   @override
   void initState() {
     super.initState();
-    load();
+    final focus = widget.focus;
+    if (focus != null) {
+      day = DateTime.parse(focus['date']);
+      period = 'semester';
+    }
+    load(learner: focus?['student'], checkRoster: focus != null);
   }
 
-  Future<void> load({String? learner, Future<void> Function()? change}) async {
+  Future<void> load({String? learner, Future<void> Function()? change, bool checkRoster = false}) async {
     if (busy) return;
     setState(() {
       busy = true;
@@ -80,6 +86,13 @@ class _ReportsState extends State<_Reports> {
         } catch (e) {
           notice = e is KbmError && e.status == 409 ? 'Rapor berubah atau terkunci. Periksa hasil dan susun ulang bila perlu.' :
               'Status belum pasti. Periksa rapor terbaru sebelum mengulang.';
+        }
+      }
+      if (checkRoster) {
+        final available = await api.reports(period, day);
+        if (!_items(available['students']).any((s) => s['student'] == learner)) {
+          student = null;
+          throw const KbmError('Siswa tidak tersedia untuk semester ini.');
         }
       }
       if (mounted) data = await api.reports(period, day, student: learner);
@@ -214,6 +227,16 @@ class _ReportsState extends State<_Reports> {
     return [
       Text('${result['from']} – ${result['to']} • WIB'),
       if (roster.length == 1) PkgSectionTitle('${roster.single['name']} • ${_grade(roster.single['grade'])}'),
+      if (operationsEnabled && student == null && roster.length == 1 &&
+          (period == 'semester' || !api.parent && api.owner.kbmRole != 'siswa'))
+        TextButton(onPressed: () => load(learner: roster.single['student']), child: const Text('Lihat langkah berikutnya')),
+      if (operationsEnabled && student != null && _items(result['coaching']).isNotEmpty) ...[
+        const PkgSectionTitle('Langkah berikutnya'),
+        const Text('Saran periode ini • bukan tugas baru atau pengesahan.'),
+        for (final step in _items(result['coaching'])) Card(child: ListTile(
+          title: Text(step['title']), subtitle: Text([step['reason'], step['action'],
+            if (step['due'] != null) 'Tenggat ${step['due']} WIB'].join('\n')))),
+      ],
       if (groups.isEmpty && roster.isEmpty) const Text('Belum ada data untuk periode ini.'),
       if (api.canViewContext && period == 'semester' && roster.length == 1) ...[
         if (student == null && roster.single['student'] is String &&
@@ -249,7 +272,7 @@ class _ReportsState extends State<_Reports> {
       if (duties.isNotEmpty && const {'admin','guru'}.contains(widget.api.owner.kbmRole))
         ExpansionTile(title: const Text('Penugasan • bukan presensi'), children: [
           for (final d in duties) ListTile(title: Text('${d['name'] ?? 'Guru'} • Jadwal ${number(d['hours'])} jam'),
-            subtitle:operationsEnabled && d['actual_seconds'] is int ? Text('Tugas selesai: ${number(d['actual_seconds']/3600)} jam • termasuk waktu lewat jadwal') : null),
+            subtitle:operationsEnabled && d['actual_seconds'] is int ? Text('Tugas selesai: ${number(d['actual_seconds']/3600)} jam • sesuai perhitungan server') : null),
         ]),
       if (roster.length > 1) ...[
         const PkgSectionTitle('Pilih siswa'),

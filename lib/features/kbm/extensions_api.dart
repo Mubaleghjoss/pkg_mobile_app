@@ -75,10 +75,15 @@ extension KbmExtensions on KbmApi {
     return bytes;
   }
 
-  Future<List<Json>> reminders() async {
-    _require(parent || owner.kbmRole != null);
+  Future<List<Json>> reminders({String window = 'due', String state = 'all', String? student}) async {
+    _require((parent || owner.kbmRole != null) &&
+        const {'due','late','today','upcoming','all'}.contains(window) &&
+        const {'all','pending','contacted'}.contains(state) && (student == null || _opaque(student)));
     _actions.clear();
-    final feed = rows(await _call('reminders'));
+    final filtered = window != 'due' || state != 'all' || student != null;
+    final feed = rows(await _call('reminders', query: filtered ? {
+      'window':window, 'state':state, 'student':?student,
+    } : null));
     if (parent || owner.kbmRole == 'siswa') {
       _require(feed.map((r) => r['student']).toSet().length <= 1);
     }
@@ -88,10 +93,18 @@ extension KbmExtensions on KbmApi {
           r['name'] is String && grades.contains(r['grade']) && r['overdue'] is bool &&
           r['contacted'] is bool && r['due'] is String &&
           (r['task'] == null || _uuid(r['task']) && _uuid(r['lesson']) && _opaque(r['assessment']) && r['date'] is String));
-      final enabled = r['task'] != null && followUpLabels.containsKey(r['kind']) &&
+      final timing = r['timing'] ?? (r['overdue'] ? 'late' : 'today');
+      _require((student == null || r['student'] == student) &&
+          (!filtered || r['timing'] != null) && const {'late','today','upcoming'}.contains(timing) &&
+          (window == 'all' || window == timing || window == 'due' && timing != 'upcoming') &&
+          (state == 'all' || r['task'] != null && r['contacted'] == (state == 'contacted')));
+      final enabled = timing != 'upcoming' && r['task'] != null && followUpLabels.containsKey(r['kind']) &&
           (owner.kbmRole == 'teacher' && r['action'] == 'contact' && r['contacted'] == false ||
            owner.kbmRole == 'guru' && r['action'] == 'complete');
-      result.add(Map<String,dynamic>.unmodifiable({...r, if (!enabled) 'action':null}));
+      result.add(Map<String,dynamic>.unmodifiable({...r, 'timing':timing,
+        'scheduled':r['scheduled'] == true && r['task'] != null && timing != 'upcoming' &&
+            !(owner.kbmRole == 'teacher' && r['contacted']),
+        if (!enabled) 'action':null}));
     }
     _actions.addAll(result.where((r) => r['action'] != null));
     return result;
