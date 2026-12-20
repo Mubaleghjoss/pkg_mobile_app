@@ -107,6 +107,9 @@ class OrtuMonitoringScreen extends ConsumerWidget {
                   _riwayatPresensi(context, ref),
                 ],
                 _sectionHeading(context, 'Ringkasan progres'),
+                if (session.role == 'ortu') const Card(child: NavigationLink(
+                  path: '/monitoring/kbm', label: 'Laporan KBM anak', icon: Icons.insights_outlined,
+                )),
                 const Card(child: NavigationLink(
                   path: '/kalender', label: 'Agenda anak', icon: Icons.calendar_month_outlined,
                 )),

@@ -32,15 +32,18 @@ class KbmApi {
   final SessionStore store;
   final AuthSession owner;
 
-  Future<dynamic> _call(String path, {String method = 'GET', Json? body, String? month}) async {
+  bool get parent => owner.actor == AuthActor.ortu && owner.role == 'ortu';
+
+  Future<dynamic> _call(String path, {String method = 'GET', Json? body, String? month, Json? query}) async {
+    final reports = path == 'reports' && method == 'GET';
     final snapshot = await store.readSnapshot();
     if (snapshot == null || !identical(snapshot.session, owner) || owner.isExpired ||
-        owner.kbmRole == null || (owner.isGuru && owner.mustChangePassword) ||
-        (path != 'schedule' && !path.startsWith('sessions') && owner.kbmRole != 'admin')) {
+        (owner.kbmRole == null && !(parent && reports)) || (owner.isGuru && owner.mustChangePassword) ||
+        (!reports && path != 'schedule' && !path.startsWith('sessions') && owner.kbmRole != 'admin')) {
       throw const KbmError('Sesi tidak sesuai. Silakan masuk kembali.');
     }
     final response = await dio.request<dynamic>('/kbm/$path', data: body,
-        queryParameters: month == null ? null : {'month': month},
+        queryParameters: month == null ? query : {'month': month},
         options: ApiClientFactory.requireSession(snapshot)..method = method);
     if (!snapshot.isSameSession(await store.readSnapshot())) {
       throw const KbmError('Sesi telah berubah.');
@@ -57,12 +60,33 @@ class KbmApi {
       }, result.statusCode);
     }
     final role = result.data?['role'];
-    if (role != null && role != owner.kbmRole) throw const KbmError('Peran akun tidak sesuai.');
+    if ((reports || role != null) && role != (parent ? 'ortu' : owner.kbmRole)) {
+      throw const KbmError('Peran akun tidak sesuai.');
+    }
     return result.data?['data'];
   }
 
   Future<List<Json>> sessions(String month) async => rows(await _call('sessions', month: month));
   Future<List<Json>> schedule(String month) async => rows(await _call('schedule', month: month));
+
+  Future<Json> reports(String period, DateTime day, {String? student, String? grade}) async {
+    if (day.year != 2027 || !const {'day','week','month','semester','year'}.contains(period) ||
+        (student != null && !RegExp(r'^[a-f0-9]{64}$').hasMatch(student)) ||
+        (grade != null && !grades.contains(grade)) ||
+        (parent && (student != null || grade != null))) {
+      throw const KbmError('Periksa pilihan laporan.');
+    }
+    final data = await _call('reports', query: {
+      'period': period, 'date': day.toIso8601String().substring(0, 10),
+      'student': ?student, 'grade': ?grade,
+    }) as Json;
+    final roster = rows(data['students']);
+    if (((parent || owner.kbmRole == 'siswa') && roster.length > 1) ||
+        (student != null && (roster.length != 1 || roster.single['student'] != student))) {
+      throw const KbmError('Cakupan laporan tidak sesuai.');
+    }
+    return data;
+  }
 
   Future<Json> report(String id) async => await _call(
       'sessions/${Uri.encodeComponent(id)}/${owner.isGuru ? 'room' : 'progress'}') as Json;
@@ -89,7 +113,7 @@ class KbmApi {
 
   Future<Json> detail(String id) async => await _call('sessions/${Uri.encodeComponent(id)}') as Json;
   Future<Json> save(Json session, Json fields) async {
-    if (session['can_submit'] != true) throw const KbmError('Jurnal belum dibuka.');
+    if (owner.kbmRole == null || session['can_submit'] != true) throw const KbmError('Jurnal belum dibuka.');
     final body = <String, String>{};
     for (final key in journalFields[owner.kbmRole]!.keys) {
       final text = (fields[key] as String? ?? '').trim();

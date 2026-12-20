@@ -106,6 +106,7 @@ class NavigationPolicy {
   /// feature screens and the server still enforce their own API permissions.
   String? redirectAuthenticated(String location) => switch (location) {
     '/kbm' => canOpenKbm ? null : home,
+    '/monitoring/kbm' => isParent && auth.session?.role == 'ortu' && auth.session?.isExpired == false ? null : home,
     _ when isGuru => home,
     '/login' || '/splash' => home,
     '/' when actor?.isGenerus == true => home,

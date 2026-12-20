@@ -152,6 +152,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         pageBuilder: (_, state) =>
             _slidePage(child: const LoginScreen(), state: state),
       ),
+      GoRoute(path: '/monitoring/kbm', pageBuilder: (_, state) =>
+          _slidePage(child: const ParentKbmReport(), state: state)),
       GoRoute(path: '/kbm', pageBuilder: (_, state) =>
           _slidePage(child: const KbmScreen(), state: state)),
       GoRoute(path: '/notifications', builder: (_, _) => const InboxScreen()),

@@ -53,6 +53,27 @@ void main() {
     }
   });
 
+  test('reports fail closed across roles, children and session changes', () async {
+    final parent = account('ortu');
+    await store.write(parent);
+    final api = KbmApi(dio, store, parent);
+    final day = DateTime(2027, 1, 4);
+    await expectLater(api.sessions('2027-01'), throwsA(isA<KbmError>()));
+    await expectLater(api.schedule('2027-01'), throwsA(isA<KbmError>()));
+    await expectLater(api.report('id'), throwsA(isA<KbmError>()));
+    await expectLater(api.reports('week', day, student: 'a' * 64), throwsA(isA<KbmError>()));
+    expect(sent, isEmpty);
+    response = {'role':'admin', 'data':{'students':[]}};
+    await expectLater(api.reports('week', day), throwsA(isA<KbmError>()));
+    response = {'role':'ortu','data':{'students':[<String,dynamic>{},<String,dynamic>{}]}};
+    await expectLater(api.reports('week', day), throwsA(isA<KbmError>()));
+    await store.write(account('guru'));
+    await expectLater(api.reports('week', day), throwsA(isA<KbmError>()));
+    await expectLater(dio.post<dynamic>('/kbm/reports'), throwsA(isA<DioException>()));
+    await expectLater(dio.get<dynamic>('/kbm/reports/other'), throwsA(isA<DioException>()));
+    expect(sent, hasLength(2));
+  });
+
   test('Guru allowlist matches method and whole route; no progress or admin calls', () async {
     final user = account('guru');
     await store.write(user);

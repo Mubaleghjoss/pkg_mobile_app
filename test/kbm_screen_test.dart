@@ -20,9 +20,11 @@ void main() {
   const lesson = {'id': id, 'date': '2027-01-01', 'semester': 2, 'start_time': '19:30',
     'end_time': '21:00', 'teacher': 'Pengajar', 'rombel': 'smp', 'targets': [], 'can_submit': true};
   late List<RequestOptions> sent;
-  Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false}) async {
+  Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false, bool short = false}) async {
     const target = {'grade': 'smp_7', 'pos': 'quran', 'key': 'k', 'title': 'Mad'};
     final row = <String, dynamic>{...lesson, if (preplan) 'can_submit': false,
+      if (short) ...{'rombel':'k7-8', 'grades':['smp_7'], 'end_time':'20:00', 'targets':[target],
+        'positions':[{'pos':'quran','minutes':30,'review_grades':[]}]},
       if (linked) ...{'targets': [target], 'positions': [for (final p in ['quran','hadits','other'])
         {'pos': p, 'minutes': 30, 'review_grades': p == 'quran' ? [] : ['smp_7']} ]}};
     final user = AuthSession(token: 'test', expiresAt: null, username: 'user', role: role,
@@ -33,24 +35,37 @@ void main() {
     final dio = ApiClientFactory(sessionStore: store).dio;
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
       sent.add(o);
+      const score = {'possible':2, 'assessed':1, 'coverage':0.5, 'mastery_mean':2, 'rotation':1,
+        'remedial':1, 'murojaah':0, 'overdue':1};
+      final single = role == 'ortu' || o.queryParameters['student'] != null;
       final data = switch (o.path) {
+        '/kbm/reports' => <String,dynamic>{'from':'2027-01-01','to':'2027-01-31','as_of':'2027-01-11','unmapped':0,
+          'metrics':{...score,'planned_grade_minutes':30,'reported_grade_minutes':30,'delivered_grade_minutes':0},
+          'students':[for (final name in ['Ayu', if (!single) 'Dwi'])
+            <String,dynamic>{...score,'student':(name == 'Ayu' ? 'a' : 'b') * 64,'name':name,'grade':'smp_7'}],
+          'details':[if (single) {'title':'Bacaan','pos':'quran','rating':2,'action':'remedial','due':'2027-01-08',
+            'rated':'2027-01-01','first':'2027-01-01','last':'2027-01-01','overdue':true}]},
         '/kbm/sessions' || '/kbm/schedule' => [row],
         '/kbm/sessions/$id/room' || '/kbm/sessions/$id/progress' => <String,dynamic>{
           'can_write': true, 'targets': [target], 'students': [<String,dynamic>{'student': 's', 'name': 'Ayu',
             'grade': 'smp_7', 'ratings': [<String,dynamic>{'target': 'k', 'rating': 3}]}],
         },
         '/kbm/sessions/$id' => row,
-        '/kbm/drafts/$id' => {'id': id, 'status': 'draft', 'publishable': true, 'semester': 2,
-          'start_time': '19:30', 'excluded_dates': [], 'sessions': [lesson], 'gaps': []},
+        '/kbm/drafts/$id' || '/kbm/drafts' => {'id': o.method == 'GET' ? id : '22345678-1234-1234-1234-123456789012',
+          'status': 'draft', 'publishable': true, 'semester': 2,
+          'start_time': '19:30', 'excluded_dates': [], 'gaps': [],
+          'teachers':[{'name':'Calon','key':'a' * 64}],
+          'sessions': [if (!short) lesson else <String,dynamic>{...row, 'editable':true,
+            'slot':'2027-01-01@19:30@k7-8', 'targets':[<String,dynamic>{...target,'piece':'b' * 64}]}]},
         '/kbm/drafts/$id/publish' => {'status': 'published', 'id': id},
         _ => o.data,
       };
-      h.resolve(Response(requestOptions: o, statusCode: 200, data: {'data': data}));
+      h.resolve(Response(requestOptions: o, statusCode: 200, data: {'data': data, 'role':role}));
     }));
     await tester.pumpWidget(ProviderScope(overrides: [
       authControllerProvider.overrideWith(() => _Auth(user)),
       sessionStoreProvider.overrideWithValue(store), dioProvider.overrideWithValue(dio),
-    ], child: const MaterialApp(home: KbmScreen())));
+    ], child: MaterialApp(home: role == 'ortu' ? const ParentKbmReport() : const KbmScreen())));
     await tester.pumpAndSettle();
   }
 
@@ -60,6 +75,40 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('short mixed group uses visible grade and actual minutes', (tester) async {
+    await mount(tester, 'siswa', short:true);
+    await tap(tester, find.text('K7-8'));
+    await tap(tester, find.textContaining('Pengajar'));
+    expect(find.textContaining('90 menit'), findsNothing);
+    expect(find.textContaining('SMP 8'), findsNothing);
+    expect(find.textContaining('19:30–20:00 WIB'), findsNWidgets(2));
+  });
+
+  testWidgets('parent sees only scoped report and due suggestions', (tester) async {
+    await mount(tester, 'ortu');
+    expect(sent.single.path, '/kbm/reports');
+    expect(sent.single.queryParameters.keys, unorderedEquals(['period','date']));
+    expect(find.textContaining('Tersampaikan: 0'), findsOneWidget);
+    expect(find.textContaining('Cakupan: 50%'), findsOneWidget);
+    expect(find.textContaining('Penguasaan: 2/5'), findsOneWidget);
+    expect(find.text('Semua jadwal'), findsNothing);
+    await tester.scrollUntilVisible(find.textContaining('Remedial • 2027-01-08'), 150);
+  });
+
+  testWidgets('Guru drills down using student key and same period', (tester) async {
+    await mount(tester, 'guru');
+    await tap(tester, find.text('Laporan KBM'));
+    await tap(tester, find.text('Tahun'));
+    final query = sent.last.queryParameters;
+    expect(query['period'], 'year');
+    await tester.scrollUntilVisible(find.textContaining('Ayu'), 150);
+    await tap(tester, find.textContaining('Ayu'));
+    expect(sent.last.queryParameters, {...query,'student':'a' * 64});
+    expect(find.textContaining('Dwi'), findsNothing);
+    await tap(tester, find.text('Kembali ke daftar siswa'));
+    expect(sent.last.queryParameters, query);
+  });
 
   testWidgets('shared calendar never opens a room', (tester) async {
     await mount(tester, 'guru', linked: true);
@@ -122,6 +171,39 @@ void main() {
     await tap(tester, find.text('Perbarui jurnal'));
     expect(sent.last.data, {'reflection': 'Latihan'});
   });
+
+  testWidgets('rombel validates partitions and retains the weekday and position', (tester) async {
+    await mount(tester, 'admin');
+    await tap(tester, find.text('Rencanakan semester'));
+    await tap(tester, find.textContaining('Rombel •'));
+    await tap(tester, find.text('Selasa'));
+    await tap(tester, find.text('Hadits'));
+    final partition = find.widgetWithText(TextField, 'Susunan kelas');
+    await tester.enterText(partition, '7+7,9,10+11,12');
+    await tap(tester, find.text('Tambah aturan Selasa • Hadits'));
+    expect(find.textContaining('masing-masing tepat sekali'), findsOneWidget);
+    await tester.enterText(partition, '7+8,9,10+11,12');
+    await tap(tester, find.text('Tambah aturan Selasa • Hadits'));
+    expect(find.text('Selasa • Hadits\n7+8,9,10+11,12'), findsOneWidget);
+  });
+
+  for (final pin in [true, false]) {
+    testWidgets('draft revision sends only source and ${pin ? 'pin' : 'move'}', (tester) async {
+      await mount(tester, 'admin', short:true);
+      await tap(tester, find.text('Rencanakan semester'));
+      await tester.scrollUntilVisible(find.byType(TextField), 200);
+      await tester.enterText(find.byType(TextField), id);
+      await tap(tester, find.text('Buka kembali draf'));
+      await tester.scrollUntilVisible(find.text('Atur guru & target'), 200, scrollable: find.byType(Scrollable).first);
+      await tap(tester, find.text('Atur guru & target'));
+      await tap(tester, find.byType(DropdownButton<String>).at(pin ? 0 : 1));
+      await tap(tester, find.textContaining(pin ? 'Calon' : '• saat ini').last);
+      expect(sent.last.data, {'from_draft':id,
+        if (pin) 'pin':{'slot':'2027-01-01@19:30@k7-8','teacher':'a' * 64}
+        else 'move':{'piece':'b' * 64,'date':'2027-01-01'}});
+      expect(find.text('22345678-1234-1234-1234-123456789012'), findsOneWidget);
+    });
+  }
 
   testWidgets('admin reviews UUID snapshot before publishing', (tester) async {
     await mount(tester, 'admin');

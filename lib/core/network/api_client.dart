@@ -66,7 +66,7 @@ class ApiClientFactory {
               !(options.method == 'POST' && const {'/logout', '/change-password'}.contains(options.path)) &&
               (session.mustChangePassword || !switch (options.method) {
                 'POST' => options.path == '/refresh',
-                'GET' => options.path == '/kbm/schedule' ||
+                'GET' => options.path == '/kbm/schedule' || options.path == '/kbm/reports' ||
                     RegExp(r'^/kbm/sessions(?:/[\w-]+(?:/room)?)?$').hasMatch(options.path),
                 'PUT' => RegExp(r'^/kbm/sessions/[\w-]+/(room|journal)$').hasMatch(options.path),
                 _ => false,
