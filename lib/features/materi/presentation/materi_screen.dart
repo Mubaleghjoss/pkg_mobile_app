@@ -9,7 +9,7 @@ import '../../../app/navigation/navigation_policy.dart';
 import '../../auth/application/auth_controller.dart';
 import 'admin_materi_screen.dart';
 import '../../../core/network/paginated.dart';
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../data/materi.dart';
 
@@ -103,6 +103,17 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
     super.dispose();
   }
 
+  void _selectFolder(int? id) {
+    FocusScope.of(context).unfocus();
+    _debounce?.cancel();
+    if (_folderId != id) unawaited(PkgMotion.haptic(context));
+    setState(() {
+      _page = 1;
+      _search = _cari.text.trim();
+      _folderId = id;
+    });
+  }
+
   /// Tunda 400 ms supaya tiap ketikan tidak memanggil API.
   void _onCariChanged(String value) {
     _debounce?.cancel();
@@ -137,7 +148,7 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
             icon: const Icon(Icons.settings_outlined),
             label: const Text('Kelola materi'),
             onPressed: () async {
-              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AdminMateriScreen(group: widget.group!)));
+              await Navigator.of(context).push(pkgRoute<void>(context, builder: (_) => AdminMateriScreen(group: widget.group!)));
               if (mounted) {
                 ref.invalidate(materiFoldersProvider(widget.group));
                 ref.invalidate(_materiListProvider(_query));
@@ -150,6 +161,7 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
           child: TextField(
             controller: _cari,
             onChanged: _onCariChanged,
+            onSubmitted: (_) => _selectFolder(_folderId),
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               isDense: true,
@@ -189,7 +201,7 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                           showCheckmark: false,
                           label: const Text('Semua folder'),
                           selected: _folderId == null,
-                          onSelected: (_) => setState(() { _page = 1; _folderId = null; }),
+                          onSelected: (_) => _selectFolder(null),
                         ),
                       ),
                       ...items.map(
@@ -204,7 +216,7 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                                   : '${f.name} (${f.materiCount})',
                             ),
                             selected: _folderId == f.id,
-                            onSelected: (_) => setState(() { _page = 1; _folderId = f.id; }),
+                            onSelected: (_) => _selectFolder(f.id),
                           ),
                         ),
                       ),
@@ -217,7 +229,7 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
           orElse: () => const LinearProgressIndicator(),
         ),
         Expanded(
-          child: RefreshIndicator(
+          child: PkgRefresh(
             onRefresh: () async {
               ref.invalidate(materiFoldersProvider(widget.group));
               final provider = _materiListProvider(_query);
@@ -225,7 +237,7 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
               try { await ref.read(provider.future); } catch (_) { /* ErrorPanel */ }
             },
             child: list.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
+              loading: () => const PkgLoadingRows(label: 'Memuat materi'),
               error: (e, _) => ErrorPanel(
                 message: '$e'.replaceFirst('Exception: ', ''),
                 onRetry: () => ref.invalidate(_materiListProvider(_query)),
@@ -245,11 +257,13 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                   );
                 }
                 return ListView.builder(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(16),
                   itemCount: page.items.length + 1,
                   itemBuilder: (context, i) {
                     if (i == 0) {
-                      return FadeSlideIn(
+                      return PkgStagger(index: 0, id: ('materials', widget.group),
                         child: Card(
                           color: theme.colorScheme.primaryContainer,
                           child: Padding(
@@ -266,8 +280,8 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                                   const Icon(Icons.menu_book_outlined),
                                 const SizedBox(width: 10),
                                 Expanded(
-                                  child: Text(
-                                    '${page.meta.total} materi tersedia.',
+                                  child: PkgRollingNumber(
+                                    page.meta.total, format: (n) => '$n materi tersedia.',
                                     style: theme.textTheme.bodySmall,
                                   ),
                                 ),
@@ -287,13 +301,13 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                     final m = page.items[i - 1];
                     return Padding(
                       padding: const EdgeInsets.only(top: 10),
-                      child: FadeSlideIn(
-                        index: i,
-                        child: PressableCard(
-                          onTap: () => context.push('/materi/${m.id}'),
+                      key: ValueKey(m.id),
+                      child: PkgStagger(index: i - 1, id: ('material', m.id),
+                        child: PkgPress(child: PkgHeroLink(tag: ('material', m.id),
                           child: Card(
                             margin: EdgeInsets.zero,
-                            child: Padding(
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(onTap: () => context.push('/materi/${m.id}'), child: Padding(
                               padding: const EdgeInsets.all(14),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -344,9 +358,9 @@ class _MateriScreenState extends ConsumerState<MateriScreen> {
                                   ),
                                 ],
                               ),
-                            ),
+                            )),
                           ),
-                        ),
+                        )),
                       ),
                     );
                   },

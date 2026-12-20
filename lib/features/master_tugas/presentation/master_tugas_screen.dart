@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../core/network/paginated.dart';
 import '../../karakter/data/karakter_luhur.dart';
 import '../../../shared/widgets/state_widgets.dart';
@@ -78,7 +79,7 @@ class _MasterTugasScreenState extends ConsumerState<MasterTugasScreen> {
     setState(() => _openingForm = true);
     final messenger = ScaffoldMessenger.of(context);
     final created = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
+      pkgRoute<bool>(context,
         builder: (_) => linkOnly && edit != null
             ? _EditKarakterLink(task: edit)
             : _MasterTugasForm(task: edit),
@@ -118,7 +119,7 @@ class _MasterTugasScreenState extends ConsumerState<MasterTugasScreen> {
               for (final option in _statusLabels.entries)
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
+                  child: PkgPress(enabled: !busy, child: ChoiceChip(
                     label: Text(option.value),
                     selected: _status == option.key,
                     onSelected: busy ? null : (selected) {
@@ -127,17 +128,22 @@ class _MasterTugasScreenState extends ConsumerState<MasterTugasScreen> {
                       _page = null;
                       _load();
                     },
-                  ),
+                  )),
                 ),
             ]),
           ),
-          Expanded(child: _buildList(context)),
+          Expanded(child: PkgSwap(child: KeyedSubtree(
+            key: ValueKey((_status, _page == null)), child: _buildList(context),
+          ))),
         ]),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: busy ? null : _openForm,
-        icon: const Icon(Icons.add),
-        label: const Text('Tambah tugas'),
+      bottomNavigationBar: SafeArea(
+        top: false, minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: PkgPress(enabled: !busy, child: FilledButton.icon(
+          onPressed: busy ? null : _openForm,
+          icon: const Icon(Icons.add),
+          label: const Text('Tambah tugas'),
+        )),
       ),
     );
   }
@@ -153,11 +159,11 @@ class _MasterTugasScreenState extends ConsumerState<MasterTugasScreen> {
       children: [
         if (page != null && _loadingPage == 1) const LinearProgressIndicator(),
         Expanded(
-          child: RefreshIndicator(
+          child: PkgRefresh(
             onRefresh: _load,
             child: ListView.builder(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
               itemCount: items.length + 2,
               itemBuilder: (context, index) {
                 if (index == 0) {
@@ -165,9 +171,11 @@ class _MasterTugasScreenState extends ConsumerState<MasterTugasScreen> {
                     return ErrorPanel(message: _error!, onRetry: () => _load());
                   }
                   if (items.isEmpty) {
-                    return const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: Text('Belum ada master tugas.')),
+                    return Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Center(child: Text(_status == 'all'
+                          ? 'Belum ada master tugas.'
+                          : 'Tidak ada tugas dengan status ${_statusLabels[_status]}.')),
                     );
                   }
                   return Padding(
@@ -178,10 +186,11 @@ class _MasterTugasScreenState extends ConsumerState<MasterTugasScreen> {
                 if (index <= items.length) {
                   final task = items[index - 1];
                   final busy = _loadingPage != null || _openingForm;
-                  return _TugasCard(task,
+                  return PkgStagger(key: ValueKey(task.id), index: index - 1,
+                    id: ('master', task.id), child: _TugasCard(task,
                     onEdit: busy ? null : () => _openForm(edit: task),
                     onLink: busy ? null : () => _openForm(edit: task, linkOnly: true),
-                  );
+                  ));
                 }
                 if (_paginationError) {
                   return ErrorPanel(
@@ -211,6 +220,12 @@ class _MasterTugasScreenState extends ConsumerState<MasterTugasScreen> {
   }
 }
 
+String _dateLabel(String raw) {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  final date = DateTime.tryParse(raw.split('T').first);
+  return date == null ? raw : '${date.day} ${months[date.month - 1]} ${date.year}';
+}
+
 class _TugasCard extends StatelessWidget {
   const _TugasCard(this.tugas, {required this.onEdit, required this.onLink});
 
@@ -223,10 +238,10 @@ class _TugasCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final start = tugas.tanggalMulai;
     final end = tugas.tanggalSelesai;
-    final dates = [if (start != null) 'Mulai: $start', if (end != null) 'Selesai: $end'];
+    final dates = [if (start != null) 'Mulai: ${_dateLabel(start)}', if (end != null) 'Selesai: ${_dateLabel(end)}'];
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -234,23 +249,15 @@ class _TugasCard extends StatelessWidget {
             Wrap(
               spacing: 8,
               children: [
-                Chip(
-                  avatar: Icon(switch (tugas.status) {
-                    'expired' => Icons.event_busy,
-                    'scheduled' => Icons.schedule,
-                    _ => tugas.isActive ? Icons.check_circle_outline : Icons.pause_circle_outline,
-                  }),
-                  label: Text(_statusLabels[tugas.status] ??
-                      (tugas.isActive ? 'Aktif' : 'Tidak aktif')),
-                ),
-                Chip(label: Text(_kategoriLabels[tugas.kategori] ?? tugas.kategori)),
-                Chip(label: Text('${tugas.poin} poin')),
+                Text(_statusLabels[tugas.status] ?? (tugas.isActive ? 'Aktif' : 'Tidak aktif'),
+                    style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.bold)),
+                Text(_kategoriLabels[tugas.kategori] ?? tugas.kategori),
+                Text('${tugas.poin} poin'),
               ],
             ),
-            Text(
-              (_jenisLabels[tugas.jenisPenyelesaian] ?? tugas.jenisPenyelesaian) +
-                  (tugas.targetKlik == null ? '' : ' · ${tugas.targetKlik} klik'),
-            ),
+            Text((_jenisLabels[tugas.jenisPenyelesaian] ?? tugas.jenisPenyelesaian) +
+                (tugas.targetKlik == null ? '' : ' · ${tugas.targetKlik} klik'),
+                style: Theme.of(context).textTheme.bodySmall),
             if (tugas.deskripsi case final String description when description.isNotEmpty)
               Text(description, maxLines: 2, overflow: TextOverflow.ellipsis),
             if (dates.isNotEmpty) Text(dates.join(' · ')),

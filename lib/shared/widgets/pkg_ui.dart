@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
-import 'animations.dart';
+import '../motion/motion.dart';
 
 /// Horizontal padding for scrollable content, based on available pane width.
 EdgeInsets pkgPagePadding(double width, {double maxWidth = 960, double bottom = 24}) {
@@ -23,7 +23,7 @@ class PkgHero extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final banner = Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
         gradient: LinearGradient(
@@ -58,9 +58,7 @@ class PkgHero extends StatelessWidget {
         ],
       ),
     );
-    return MediaQuery.disableAnimationsOf(context)
-        ? banner
-        : PopIn(beginScale: 0.98, child: banner);
+    return PkgStagger(index: 0, id: ('banner', title), child: banner);
   }
 }
 
@@ -102,7 +100,12 @@ class PkgGrid extends StatelessWidget {
     return Wrap(
       spacing: gap,
       runSpacing: gap,
-      children: [for (final child in children) SizedBox(width: cell, child: child)],
+      children: [
+        for (final (index, child) in children.indexed)
+          SizedBox(width: cell, child: index >= 6 ? child : PkgStagger(
+            index: index, id: ('grid', key, child.key ?? index), child: child,
+          )),
+      ],
     );
   });
 }

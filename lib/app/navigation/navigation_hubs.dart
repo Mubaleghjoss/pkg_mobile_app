@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:pkgenerus_app/shared/motion/motion.dart';
 
 import '../../core/api_config.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,7 +27,7 @@ class NavigationLink extends StatelessWidget {
   final String? subtitle;
 
   @override
-  Widget build(BuildContext context) => ListTile(
+  Widget build(BuildContext context) => PkgPress(child: ListTile(
     leading: CircleAvatar(
       backgroundColor: Theme.of(context).colorScheme.primaryContainer,
       foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
@@ -36,43 +37,97 @@ class NavigationLink extends StatelessWidget {
     subtitle: subtitle == null ? null : Text(subtitle!),
     trailing: const Icon(Icons.chevron_right),
     onTap: () => context.push(path),
-  );
+  ));
 }
 
-class AdminTasksHub extends StatelessWidget {
+const kbmLink = NavigationLink(path: '/kbm', label: 'Jadwal & Jurnal KBM',
+    icon: Icons.school_outlined, subtitle: 'Kegiatan belajar mengajar • 2027');
+
+class AdminTasksHub extends StatefulWidget {
   const AdminTasksHub({super.key, this.canManageBinaan = false});
 
   final bool canManageBinaan;
 
   @override
-  Widget build(BuildContext context) => NavigationHub(
-    header: const PkgHero(title: 'Pengelolaan tugas', subtitle: 'Materi doa, tugas PKG dan verifikasi.'),
-    links: [
-    const NavigationLink(path: '/doa', label: 'Doa', icon: Icons.menu_book_outlined, subtitle: 'Kelola doa'),
-    if (canManageBinaan)
-      const NavigationLink(
-        path: NavigationPolicy.aturBinaanPath,
-        label: 'Atur Binaan',
-        icon: Icons.groups_outlined,
-        subtitle: 'Kelola pasangan pamong dan generus di Data Binaan Pamong',
-      ),
-    const NavigationLink(
-      path: '/verifikasi',
-      label: 'Perlu Verifikasi',
-      icon: Icons.verified_outlined,
-      subtitle: 'Tinjau pengerjaan tugas siswa',
-    ),
-    const NavigationLink(
-      path: '/tugas/master',
-      label: 'Master Tugas',
-      icon: Icons.assignment_outlined,
-      subtitle: 'Kelola daftar tugas PKG',
-    ),
-  ], footer: canManageBinaan ? const _AdminOperations() : null);
+  State<AdminTasksHub> createState() => _AdminTasksHubState();
+}
+
+class _AdminTasksHubState extends State<AdminTasksHub> {
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final admin = widget.canManageBinaan;
+    final groups = {
+      'Tugas & pembinaan': [
+        if (admin) kbmLink,
+        const NavigationLink(path: '/doa', label: 'Doa', icon: Icons.menu_book_outlined, subtitle: 'Kelola doa'),
+        if (admin) const NavigationLink(path: NavigationPolicy.aturBinaanPath, label: 'Atur Binaan', icon: Icons.groups_outlined, subtitle: 'Pasangkan pamong dan generus'),
+        const NavigationLink(path: '/verifikasi', label: 'Perlu Verifikasi', icon: Icons.verified_outlined, subtitle: 'Tinjau pengerjaan tugas siswa'),
+        const NavigationLink(path: '/tugas/master', label: 'Master Tugas', icon: Icons.assignment_outlined, subtitle: 'Kelola daftar tugas PKG'),
+      ],
+      if (admin) 'Administrasi': const [
+        NavigationLink(path: '/profil/admin/akun', label: 'Kelola akun', icon: Icons.manage_accounts_outlined),
+        NavigationLink(path: '/admin/announcements', label: 'Kelola pengumuman', icon: Icons.campaign_outlined, subtitle: 'Siaran'),
+      ],
+      if (admin) 'Materi': [
+        for (final group in ['PKG', 'PPG'])
+          NavigationLink(path: '/profil/admin/materi?group=$group', label: 'Kelola Materi $group', icon: Icons.folder_open_outlined),
+      ],
+    };
+    bool matches(String text) => text.toLowerCase().contains(_query);
+    final web = [
+      if (admin && !ApiConfig.staging)
+        for (final entry in _AdminOperations._operations.entries)
+          if (matches('Operasional admin Web ${entry.value}')) entry,
+    ];
+    final sections = <Widget>[];
+    var index = 0;
+    for (final group in groups.entries) {
+      final links = group.value.where((item) => matches('${group.key} ${item.label} ${item.subtitle ?? ''}'));
+      if (links.isEmpty) continue;
+      sections.add(Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: PkgSectionTitle(group.key)));
+      for (final link in links) {
+        final tile = Card(margin: const EdgeInsets.only(bottom: 6), child: link);
+        sections.add(index < 6 ? PkgStagger(index: index, id: link.path, child: tile) : tile);
+        index++;
+      }
+    }
+    return LayoutBuilder(builder: (_, pane) => ListView(
+      key: const PageStorageKey('admin-menu'),
+      padding: pkgPagePadding(pane.maxWidth, maxWidth: 760),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      children: [
+        TextField(
+          key: const PageStorageKey('menu-search'),
+          controller: _search,
+          decoration: InputDecoration(
+            labelText: 'Cari menu admin', prefixIcon: const Icon(Icons.search),
+            suffixIcon: _search.text.isEmpty ? null : IconButton(
+              tooltip: 'Hapus pencarian', icon: const Icon(Icons.close),
+              onPressed: () => setState(() { _search.clear(); _query = ''; }),
+            ),
+          ),
+          onChanged: (text) => setState(() => _query = text.trim().toLowerCase()),
+        ),
+        ...sections,
+        if (web.isNotEmpty) _AdminOperations(web),
+        if (sections.isEmpty && web.isEmpty) const ListTile(title: Text('Menu tidak ditemukan.')),
+      ],
+    ));
+  }
 }
 
 class _AdminOperations extends StatelessWidget {
-  const _AdminOperations();
+  const _AdminOperations(this.entries);
+  final List<MapEntry<String, String>> entries;
 
   static const _browser = MethodChannel('pkgenerus/admin-browser');
   static const _operations = {
@@ -99,17 +154,13 @@ class _AdminOperations extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(children: [
     const SizedBox(height: 16),
-    const PkgSectionTitle('Administrasi', icon: Icons.admin_panel_settings_outlined),
-    const Card(child: NavigationLink(path: '/profil/admin/akun', label: 'Kelola akun', icon: Icons.manage_accounts_outlined)),
-    const Card(child: NavigationLink(path: '/admin/announcements', label: 'Kelola pengumuman', icon: Icons.campaign_outlined)),
-    for (final group in ['PKG', 'PPG'])
-      Card(child: NavigationLink(path: '/profil/admin/materi?group=$group', label: 'Kelola Materi $group', icon: Icons.folder_open_outlined)),
-    const ListTile(
+    const Divider(),
+    if (!ApiConfig.staging) const ListTile(
       leading: Icon(Icons.language_outlined),
       title: Text('Operasional admin · Web'),
       subtitle: Text('Terbuka di browser. Masuk dengan akun admin dan keluar setelah selesai.'),
     ),
-    for (final entry in _operations.entries)
+    if (!ApiConfig.staging) for (final entry in entries)
       Card(child: ListTile(
         title: Text(entry.value),
         trailing: const Icon(Icons.open_in_browser),
@@ -125,6 +176,7 @@ class LearningHub extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final actor = ref.watch(authControllerProvider).session?.actor;
     return NavigationHub(links: [
+      if (NavigationPolicy(ref.watch(authControllerProvider)).canOpenKbm) kbmLink,
       const NavigationLink(path: '/doa', label: 'Doa', icon: Icons.menu_book_outlined),
       const NavigationLink(
         path: '/materi?group=PKG', label: 'Materi PKG', icon: Icons.folder_open_outlined,

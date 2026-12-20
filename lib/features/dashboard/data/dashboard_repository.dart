@@ -12,12 +12,20 @@ class DashboardStats {
     required this.lateToday,
   });
 
-  factory DashboardStats.fromJson(Map<String, dynamic> json) => DashboardStats(
-        totalStudents: json['total_students'] as int? ?? 0,
-        presentToday: json['present_today'] as int? ?? 0,
-        absentToday: json['absent_today'] as int? ?? 0,
-        lateToday: json['late_today'] as int? ?? 0,
-      );
+  factory DashboardStats.fromJson(Map<String, dynamic> json) {
+    int count(String key) {
+      final value = json[key];
+      if (value is int && value >= 0) return value;
+      throw const FormatException('Ringkasan presensi tidak lengkap.');
+    }
+
+    return DashboardStats(
+      totalStudents: count('total_students'),
+      presentToday: count('present_today'),
+      absentToday: count('absent_today'),
+      lateToday: count('late_today'),
+    );
+  }
 
   final int totalStudents;
   final int presentToday;

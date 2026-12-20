@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
 import '../domain/siswa.dart';
@@ -128,14 +128,14 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
     return data;
   }
 
-  Future<void> _submit() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+  Future<bool> _submit() async {
+    if (_submitting || !(_formKey.currentState?.validate() ?? false)) return false;
     final payload = _payload();
     if (widget.isEdit && payload.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Tidak ada perubahan untuk disimpan.')),
       );
-      return;
+      return false;
     }
 
     setState(() {
@@ -149,7 +149,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
         ? await repo.update(widget.id!, payload)
         : await repo.create(payload);
 
-    if (!mounted) return;
+    if (!mounted) return false;
     if (result.ok && result.data != null) {
       // Segarkan daftar + statistik supaya perubahan langsung terlihat.
       ref.read(siswaListControllerProvider.notifier).refresh();
@@ -162,7 +162,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
         ),
       );
       Navigator.of(context).pop();
-      return;
+      return true;
     }
 
     setState(() {
@@ -170,12 +170,16 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
       _error = result.error;
       _fieldErrors = result.fieldErrors;
     });
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
     final title = widget.isEdit ? 'Ubah siswa' : 'Siswa baru';
+    Widget field({int index = 0, required Widget child}) => PkgStagger(
+      index: index, id: ('student-form', widget.id, index), child: child,
+    );
 
     if (!auth.can('manage_students')) {
       return Scaffold(
@@ -205,7 +209,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            FadeSlideIn(
+            field(
               child: TextFormField(
                 controller: _nis,
                 decoration: InputDecoration(
@@ -217,7 +221,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            field(
               index: 1,
               child: TextFormField(
                 controller: _nama,
@@ -231,7 +235,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            field(
               index: 2,
               child: DropdownButtonFormField<String>(
                 initialValue: _jenisKelamin,
@@ -250,7 +254,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            field(
               index: 3,
               child: DropdownButtonFormField<String>(
                 initialValue: _schoolGrade,
@@ -270,7 +274,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            field(
               index: 4,
               child: DropdownButtonFormField<String>(
                 initialValue: _kelompok,
@@ -289,7 +293,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            field(
               index: 5,
               child: InkWell(
                 onTap: _pickTanggal,
@@ -308,7 +312,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
             ),
             if (widget.isEdit) ...[
               const SizedBox(height: 12),
-              FadeSlideIn(
+              field(
                 index: 6,
                 child: DropdownButtonFormField<String>(
                   initialValue: _status,
@@ -328,7 +332,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ],
             const SizedBox(height: 24),
-            FadeSlideIn(
+            field(
               index: 7,
               child: Text(
                 'Data wali',
@@ -336,7 +340,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            field(
               index: 8,
               child: TextFormField(
                 controller: _namaWali,
@@ -348,7 +352,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            field(
               index: 9,
               child: TextFormField(
                 controller: _phoneWali,
@@ -360,7 +364,7 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            field(
               index: 10,
               child: TextFormField(
                 controller: _emailWali,
@@ -391,16 +395,14 @@ class _SiswaFormScreenState extends ConsumerState<SiswaFormScreen> {
               ),
             ],
             const SizedBox(height: 24),
-            FilledButton.icon(
+            PkgAsyncButton(
               onPressed: _submitting ? null : _submit,
-              icon: _submitting
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.save_outlined),
-              label: Text(_submitting ? 'Menyimpan…' : 'Simpan'),
+              icon: Icons.save_outlined,
+              label: 'Simpan',
+              onError: (_, _) => setState(() {
+                _submitting = false;
+                _error = 'Gagal menyimpan siswa.';
+              }),
             ),
           ],
         ),

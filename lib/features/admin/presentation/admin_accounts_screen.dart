@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/navigation/navigation_policy.dart';
 import '../../../app/providers.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/pkg_ui.dart';
 import '../../auth/application/auth_controller.dart';
 
@@ -74,10 +75,10 @@ class _AdminAccountsState extends ConsumerState<AdminAccountsScreen> {
     final path = '/admin/accounts/$role/$id';
     final label = role == 'siswa' ? 'NIS' : 'username';
     String login = '';
-    final confirmed = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
-      title: Text(password ? 'Reset kata sandi?' : 'Ubah $label'),
-      scrollable: true,
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
+    final confirmed = await showPkgSheet<bool>(context, builder: (c) => Column(
+      mainAxisSize: MainAxisSize.min, children: [
+        Text(password ? 'Reset kata sandi?' : 'Ubah $label', style: Theme.of(c).textTheme.titleLarge),
+        const SizedBox(height: 12),
         Text('$role • ${account['name']} (${account['username']})'),
         if (password) const Text('Kata sandi lama tidak akan berlaku. Kata sandi baru hanya ditampilkan sekali.')
         else TextField(
@@ -85,10 +86,11 @@ class _AdminAccountsState extends ConsumerState<AdminAccountsScreen> {
           onChanged: (v) => login = v.trim(),
           decoration: InputDecoration(labelText: role == 'siswa' ? 'NIS baru' : 'Username baru'),
         ),
-      ]),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Batal')),
-        FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(password ? 'Reset' : 'Simpan')),
+        const SizedBox(height: 12),
+        Wrap(spacing: 12, children: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(password ? 'Reset' : 'Simpan')),
+        ]),
       ],
     ));
     bool sameSession() => mounted && allowed && ref.read(authControllerProvider).session?.token == token;
@@ -163,21 +165,25 @@ class _AdminAccountsState extends ConsumerState<AdminAccountsScreen> {
           ),
         ]),
         TextField(controller: search, enabled: !busy, maxLength: 120,
+          textInputAction: TextInputAction.search,
           onSubmitted: (_) { page = 1; load(); },
           decoration: InputDecoration(labelText: 'Cari akun', suffixIcon: IconButton(
-            icon: const Icon(Icons.search), onPressed: busy ? null : () { page = 1; load(); },
+            icon: PkgSwap(child: busy ? const Icon(Icons.hourglass_top, key: ValueKey('busy')) : const Icon(Icons.search)),
+            onPressed: busy ? null : () { page = 1; load(); },
           )),
         ),
-        if (busy) const LinearProgressIndicator(),
+        if (busy) const PkgSkeleton(height: 72),
         if (error != null) TextButton(onPressed: load, child: Text('$error Coba lagi'))
         else if (!busy && accounts.isEmpty) const Text('Akun tidak ditemukan.'),
-        for (final row in accounts) Card(child: ListTile(
+        for (final (index, row) in accounts.indexed) PkgStagger(
+          key: ValueKey((role, row['id'])), index: index, id: ('account', role, row['id']),
+          child: Card(child: ListTile(
           title: Text('${row['name']}'), subtitle: Text('${row['username']}'),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
             if (rename && row['can_rename'] == true) IconButton(tooltip: role == 'siswa' ? 'Ubah NIS' : 'Ubah username', icon: const Icon(Icons.edit), onPressed: busy ? null : () => change(row, password: false)),
             if (reset) IconButton(tooltip: 'Reset kata sandi', icon: const Icon(Icons.key), onPressed: busy ? null : () => change(row, password: true)),
           ]),
-        )),
+        ))),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           IconButton(onPressed: busy || page <= 1 ? null : () { page--; load(); }, icon: const Icon(Icons.chevron_left)),
           Text('$page / $last'),

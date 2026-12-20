@@ -16,6 +16,34 @@ import 'package:pkgenerus_app/features/presensi/presentation/presensi_form_scree
 import 'package:pkgenerus_app/features/presensi/presentation/presensi_screen.dart';
 
 void main() {
+  testWidgets('Scan QR clears the last action and count on a narrow phone', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final dio = Dio();
+    addTearDown(dio.close);
+    await tester.pumpWidget(ProviderScope(overrides: [
+      authControllerProvider.overrideWith(() => _Auth(_auth(['manage_attendance']))),
+      presensiRepositoryProvider.overrideWithValue(_Repo(dio)),
+    ], child: MaterialApp(theme: ThemeData.dark(), home: Scaffold(
+      appBar: AppBar(),
+      body: const PresensiScreen(),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () {}, label: const Text('Scan QR'), icon: const Icon(Icons.qr_code_scanner),
+      ),
+      bottomNavigationBar: const SizedBox(height: 80),
+    ))));
+    await tester.pumpAndSettle();
+    final fab = tester.getRect(find.byType(FloatingActionButton));
+    expect(tester.getRect(find.text('Menampilkan 1 dari 1 baris')).bottom, lessThan(fab.top));
+    expect(tester.getRect(find.byTooltip('Aksi')).bottom, lessThan(fab.top));
+    await tester.tap(find.byTooltip('Aksi'));
+    await tester.pumpAndSettle();
+    expect(find.text('Verifikasi'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   test('only server-computed staff grants permit manual create', () {
     expect(_auth(['manage_attendance']).canCreateManualAttendance, isFalse);
     expect(_auth(['*']).canCreateManualAttendance, isFalse);
@@ -159,7 +187,9 @@ class _Repo extends PresensiRepository {
     int? perPage,
   }) async {
     listCalls++;
-    return ApiResult.success(const Paginated(items: [], meta: _meta));
+    return ApiResult.success(const Paginated(items: [
+      Presensi(id: 12, tanggal: '2026-01-01', status: 'hadir', siswaNama: 'Budi'),
+    ], meta: _meta));
   }
 
   @override

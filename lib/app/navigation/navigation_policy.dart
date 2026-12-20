@@ -44,7 +44,11 @@ class NavigationPolicy {
   bool get canManageBinaan => isAdmin && auth.session?.isExpired == false;
   bool get canManageKelompokBinaan => canManageBinaan;
 
-  String get home => switch (actor) {
+  bool get isGuru => auth.session?.isGuru == true;
+  bool get canOpenKbm => auth.isAuthenticated && auth.session?.kbmRole != null &&
+      (isGuru || auth.session?.isExpired == false);
+
+  String get home => isGuru ? '/kbm' : switch (actor) {
     AuthActor.siswa => '/tugas',
     AuthActor.ortu => '/monitoring',
     _ => '/',
@@ -76,6 +80,9 @@ class NavigationPolicy {
       (path: '/monitoring', label: 'Anak', icon: Icons.child_care_outlined),
       (path: parentProfilePath, label: 'Profil', icon: Icons.account_circle_outlined),
     ],
+    AuthActor.staff when isGuru => const [
+      (path: '/kbm', label: 'Jadwal & Jurnal KBM', icon: Icons.school_outlined),
+    ],
     AuthActor.staff when isAdmin => const [
       _beranda,
       _presensi,
@@ -98,6 +105,8 @@ class NavigationPolicy {
   /// Policy for protected entry points, including direct links. Existing
   /// feature screens and the server still enforce their own API permissions.
   String? redirectAuthenticated(String location) => switch (location) {
+    '/kbm' => canOpenKbm ? null : home,
+    _ when isGuru => home,
     '/login' || '/splash' => home,
     '/' when actor?.isGenerus == true => home,
     _ when location.startsWith('/profil/admin/') && (!isAdmin || auth.session?.isExpired != false) => home,

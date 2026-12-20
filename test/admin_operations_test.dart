@@ -20,7 +20,8 @@ void main() {
     await mount(false);
     expect(find.byIcon(Icons.open_in_browser), findsNothing);
     await mount(true);
-    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.dragUntilVisible(find.text('Kelola jadwal presensi'),
+        find.byType(ListView), const Offset(0, -200));
     await tester.pumpAndSettle();
     const paths = ['attendance', 'agenda', 'student-qr', 'rpp', 'quran'];
     for (var i = 0; i < paths.length; i++) {

@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/widgets/animations.dart' show AnimatedBar;
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../application/gamifikasi_providers.dart';
 import '../data/gamifikasi_models.dart';
@@ -70,7 +71,7 @@ class _RingkasanTab extends ConsumerWidget {
         message: '$e'.replaceFirst('Exception: ', ''),
         onRetry: () => ref.invalidate(gamifikasiRingkasanProvider),
       ),
-      data: (r) => RefreshIndicator(
+      data: (r) => PkgRefresh(
         onRefresh: () async {
           ref.invalidate(gamifikasiRingkasanProvider);
           ref.invalidate(badgesProvider);
@@ -109,7 +110,7 @@ class _KartuLevel extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final level = ringkasan.level;
 
-    return PopIn(
+    return PkgStagger(index: 0, id: ('level', ringkasan.siswaId),
       child: Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -118,8 +119,9 @@ class _KartuLevel extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  CircleAvatar(
-                    radius: 26,
+                  PkgProgressRing(value: level.progresPersen / 100, size: 60,
+                    child: CircleAvatar(
+                    radius: 25,
                     backgroundColor: scheme.primaryContainer,
                     child: Text(
                       '${level.angka}',
@@ -128,7 +130,7 @@ class _KartuLevel extends StatelessWidget {
                             color: scheme.onPrimaryContainer,
                           ),
                     ),
-                  ),
+                  )),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
@@ -150,11 +152,10 @@ class _KartuLevel extends StatelessWidget {
                       ],
                     ),
                   ),
-                  Column(
+                  Flexible(child: Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      AnimatedCounter(
-                        value: ringkasan.poin.total,
+                      PkgRollingNumber(ringkasan.poin.total,
                         style: Theme.of(context)
                             .textTheme
                             .headlineSmall
@@ -166,7 +167,7 @@ class _KartuLevel extends StatelessWidget {
                       Text('poin',
                           style: Theme.of(context).textTheme.bodySmall),
                     ],
-                  ),
+                  )),
                 ],
               ),
               if (ringkasan.isOrtuView) ...[
@@ -176,18 +177,18 @@ class _KartuLevel extends StatelessWidget {
                     Icon(Icons.visibility_outlined,
                         size: 14, color: scheme.outline),
                     const SizedBox(width: 6),
-                    Text(
+                    Expanded(child: Text(
                       'Tampilan orang tua (hanya memantau)',
                       style: Theme.of(context)
                           .textTheme
                           .bodySmall
-                          ?.copyWith(color: scheme.outline),
-                    ),
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    )),
                   ],
                 ),
               ],
               const SizedBox(height: 14),
-              AnimatedBar(value: level.progresPersen / 100),
+              Text('Progres level ${level.progresPersen}%'),
               const SizedBox(height: 6),
               Text(
                 level.sudahMaksimal
@@ -248,7 +249,7 @@ class _GridPoin extends StatelessWidget {
       childAspectRatio: 1.35,
       children: [
         for (var i = 0; i < items.length; i++)
-          FadeSlideIn(index: i, child: items[i]),
+          PkgStagger(index: i, id: ('points-category', i), child: items[i]),
       ],
     );
   }
@@ -639,7 +640,7 @@ class _RiwayatTabState extends ConsumerState<_RiwayatTab> {
                   pesan: 'Belum ada riwayat poin untuk filter ini.',
                 );
               }
-              return RefreshIndicator(
+              return PkgRefresh(
                 onRefresh: () =>
                     ref.read(poinHistoryProvider.notifier).muatUlang(),
                 child: ListView.separated(
@@ -817,7 +818,7 @@ class _PeringkatTab extends ConsumerWidget {
                   pesan: 'Belum ada poin pada periode ini.',
                 );
               }
-              return RefreshIndicator(
+              return PkgRefresh(
                 onRefresh: () async => ref.invalidate(leaderboardProvider),
                 child: ListView(
                   padding: const EdgeInsets.all(12),
@@ -837,8 +838,9 @@ class _PeringkatTab extends ConsumerWidget {
                         ),
                       ),
                     for (var i = 0; i < lb.entries.length; i++)
-                      FadeSlideIn(
-                        index: i,
+                      PkgStagger(
+                        key: ValueKey(lb.entries[i].siswaId),
+                        id: ('ranking', lb.periode, lb.entries[i].siswaId), index: i,
                         child: _BarisPeringkat(
                           entry: lb.entries[i],
                           periode: lb.periode,

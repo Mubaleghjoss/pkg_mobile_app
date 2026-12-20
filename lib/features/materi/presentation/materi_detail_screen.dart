@@ -9,7 +9,7 @@ import '../../../shared/widgets/schedule_focus.dart';
 import '../../../app/navigation/notification_focus.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/celebration.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../data/materi.dart';
@@ -74,7 +74,7 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
         ? uri.replace(host: '10.0.2.2').toString()
         : uri.toString();
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      pkgRoute<void>(context,
         builder: (_) => MateriPdfReaderScreen(url: url, title: pdf.name),
       ),
     );
@@ -101,7 +101,11 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
       appBar: AppBar(title: const Text('Materi')),
       body: ScheduleFocus(child: detail.when(
         skipLoadingOnRefresh: false,
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => ListView(
+          padding: pkgPagePadding(MediaQuery.sizeOf(context).width, maxWidth: 760),
+          children: [PkgHeroLink(tag: ('material', widget.id),
+            child: Semantics(label: 'Memuat materi', child: const PkgSkeleton(height: 120)))],
+        ),
         error: (e, _) => ListView(shrinkWrap: true, children: [
           ErrorPanel(
             message: 'Materi tidak tersedia. Periksa koneksi atau akses Anda.',
@@ -113,10 +117,10 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
         data: (m) => ListView(
           padding: pkgPagePadding(MediaQuery.sizeOf(context).width, maxWidth: 760),
           children: [
-            PkgHero(title: m.judul, subtitle: '${m.pdfs.length} PDF • ${m.videos.length} video'),
+            PkgHeroLink(tag: ('material', widget.id), child: Material(type: MaterialType.transparency,
+              child: PkgHero(title: m.judul, subtitle: '${m.pdfs.length} PDF • ${m.videos.length} video'))),
             const SizedBox(height: 8),
-            FadeSlideIn(
-              index: 1,
+            PkgStagger(id: ('tags', m.id), index: 1,
               child: Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -148,8 +152,7 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
             ),
             if (m.deskripsi != null) ...[
               const SizedBox(height: 18),
-              FadeSlideIn(
-                index: 2,
+              PkgStagger(id: ('description', m.id), index: 2,
                 child: Text(
                   m.deskripsi!,
                   style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
@@ -177,7 +180,9 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
               const SizedBox(height: 16),
               _SectionTitle('Video (${m.videos.length})'),
               const SizedBox(height: 8),
-              ...m.videos.map(
+              if (ApiConfig.staging)
+                const Text('Video dan tautan eksternal nonaktif di staging.')
+              else ...m.videos.map(
                 (v) => Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Column(
@@ -241,13 +246,12 @@ class _MateriDetailScreenState extends ConsumerState<MateriDetailScreen> {
               ),
             ],
             const SizedBox(height: 28),
-            FadeSlideIn(
-              index: 3,
-              child: FilledButton.icon(
+            PkgStagger(id: ('done', m.id), index: 3,
+              child: PkgPress(child: FilledButton.icon(
                 onPressed: () => _tandaiSelesai(m),
                 icon: const Icon(Icons.check_circle_outline),
                 label: const Text('Saya sudah membaca materi ini'),
-              ),
+              )),
             ),
             const SizedBox(height: 12),
             Text(

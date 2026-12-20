@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/widgets/animations.dart' hide PkgMotion;
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/celebration.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../application/karakter_providers.dart';
@@ -65,7 +66,20 @@ class _KarakterReaderScreenState extends ConsumerState<KarakterReaderScreen> {
     final berikutnya = semua.where((e) => !dibaca.contains(e.slug)).toList();
     final next = berikutnya.isEmpty ? null : berikutnya.first;
 
-    final lanjut = await showMateriSelesaiDialog(
+    final lanjut = !PkgMotion.enabled(context)
+        ? await showDialog<bool>(
+            context: context, animationStyle: AnimationStyle.noAnimation,
+            builder: (ctx) => AlertDialog(
+              scrollable: true, title: Text(k.nama),
+              content: Text('${dibaca.length} materi tuntas'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Tutup')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(next == null ? 'Selesai semua' : 'Materi ${next.nomor}')),
+              ],
+            ),
+          ) ?? false
+        : await showMateriSelesaiDialog(
       context,
       judul: '${k.nomor}. ${k.nama}',
       poin: dibaca.length,
@@ -81,6 +95,14 @@ class _KarakterReaderScreenState extends ConsumerState<KarakterReaderScreen> {
     } else if (lanjut && next == null) {
       context.pop();
     }
+  }
+
+  void _goTo(int page) {
+    if (!PkgMotion.enabled(context)) {
+      _pageController.jumpToPage(page);
+      return;
+    }
+    _pageController.animateToPage(page, duration: PkgMotion.enter, curve: PkgMotion.ease);
   }
 
   @override
@@ -129,7 +151,7 @@ class _KarakterReaderScreenState extends ConsumerState<KarakterReaderScreen> {
                   begin: 0,
                   end: (_page + 1) / totalHalaman,
                 ),
-                duration: const Duration(milliseconds: 400),
+                duration: PkgMotion.enabled(context) ? PkgMotion.enter : Duration.zero,
                 curve: Curves.easeOutCubic,
                 builder: (context, v, _) => LinearProgressIndicator(
                   value: v,
@@ -187,10 +209,7 @@ class _KarakterReaderScreenState extends ConsumerState<KarakterReaderScreen> {
                       IconButton.filledTonal(
                         onPressed: _page == 0
                             ? null
-                            : () => _pageController.previousPage(
-                                  duration: PkgMotion.page,
-                                  curve: PkgMotion.curve,
-                                ),
+                            : () => _goTo(_page - 1),
                         icon: const Icon(Icons.arrow_back),
                       ),
                       const SizedBox(width: 12),
@@ -198,10 +217,7 @@ class _KarakterReaderScreenState extends ConsumerState<KarakterReaderScreen> {
                         child: FilledButton.icon(
                           onPressed: _page >= totalHalaman - 1
                               ? () => _selesaikan(k, semua)
-                              : () => _pageController.nextPage(
-                                    duration: PkgMotion.page,
-                                    curve: PkgMotion.curve,
-                                  ),
+                              : () => _goTo(_page + 1),
                           icon: Icon(
                             _page >= totalHalaman - 1
                                 ? Icons.emoji_events_outlined
@@ -454,7 +470,7 @@ class _TutorialDialogState extends State<_TutorialDialog> {
             children: List.generate(
               _steps.length,
               (i) => AnimatedContainer(
-                duration: const Duration(milliseconds: 250),
+                duration: PkgMotion.duration(context),
                 margin: const EdgeInsets.symmetric(horizontal: 3),
                 width: i == _step ? 20 : 8,
                 height: 8,

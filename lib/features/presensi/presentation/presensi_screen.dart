@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../app/providers.dart';
 import '../../../shared/widgets/schedule_focus.dart';
 import '../../../core/network/paginated.dart';
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
 import '../application/presensi_access.dart';
@@ -176,6 +176,7 @@ class PresensiScreen extends ConsumerStatefulWidget {
 class _PresensiScreenState extends ConsumerState<PresensiScreen> {
   final _scrollCtrl = ScrollController();
   bool _openingManual = false;
+  final _verifying = <int>{};
 
   @override
   void initState() {
@@ -201,7 +202,10 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
       return const NoPermissionPanel(permission: 'view_attendance');
     }
 
-    return ScheduleFocus(child: Column(
+    // The shell owns the extended Scan QR FAB (56 + 16 margin).
+    return ScheduleFocus(child: Padding(
+      padding: const EdgeInsets.only(bottom: 84),
+      child: Column(
       children: [
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -240,7 +244,7 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
             child: NoPermissionPanel(permission: 'view_attendance'),
           ),
       ],
-    ));
+    )));
   }
 
   Future<void> _openManual() async {
@@ -276,17 +280,17 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
                 isLabelVisible: state.hasFilter,
                 child: const Icon(Icons.filter_list),
               ),
-              label: Text(state.hasFilter ? 'Filter aktif' : 'Filter presensi'),
+              label: PkgSwap(child: Text(state.hasFilter ? 'Filter aktif' : 'Filter presensi', key: ValueKey(state.hasFilter))),
             ),
           ),
         ),
-        AnimatedSize(
-          duration: PkgMotion.tab,
-          curve: PkgMotion.curve,
+        PkgSwap(
           child: state.hasFilter
               ? Align(
+                  key: ValueKey((state.tanggal, state.status, state.verified)),
                   alignment: Alignment.centerLeft,
-                  child: Padding(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Wrap(
                       spacing: 8,
@@ -335,13 +339,13 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
           )
         else if (state.items.isEmpty)
           Expanded(
-            child: Center(
+            child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Icon(Icons.event_busy, size: 48),
                   const SizedBox(height: 12),
-                  const Text('Belum ada data presensi.'),
+                  Text(state.hasFilter ? 'Tidak ada presensi yang sesuai filter.' : 'Belum ada data presensi.'),
                   if (state.hasFilter)
                     TextButton(
                       onPressed: notifier.clearFilter,
@@ -353,7 +357,7 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
           )
         else
           Expanded(
-            child: RefreshIndicator(
+            child: PkgRefresh(
               onRefresh: notifier.refresh,
               child: ListView.separated(
                 controller: _scrollCtrl,
@@ -372,8 +376,8 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
                     );
                   }
                   final p = state.items[i];
-                  return FadeSlideIn(
-                    index: i < 12 ? i : 0,
+                  return PkgStagger(
+                    key: ValueKey(p.id), index: i, id: ('presensi', p.id),
                     child: _PresensiTile(
                       presensi: p,
                       canManage: canManage,
@@ -388,7 +392,8 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
               ),
             ),
           ),
-        Padding(
+        if (!state.loading && state.items.isNotEmpty)
+          Padding(
           padding: const EdgeInsets.all(8),
           child: Text(
             'Menampilkan ${state.items.length} dari ${state.meta.total} baris',
@@ -400,8 +405,10 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
   }
 
   Future<void> _verify(Presensi p, PresensiListController notifier) async {
-    final error = await notifier.verify(p.id);
+    if (!_verifying.add(p.id)) return;
+    final error = await notifier.verify(p.id).whenComplete(() => _verifying.remove(p.id));
     if (!mounted) return;
+    if (error == null) PkgMotion.haptic(context, success: true);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(error ?? 'Presensi ${p.siswaNama} diverifikasi.'),
@@ -417,19 +424,9 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
     var status = state.status;
     var verified = state.verified;
 
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
+    await showPkgSheet<void>(context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            0,
-            16,
-            16 + MediaQuery.of(ctx).viewInsets.bottom,
-          ),
-          child: Column(
+        builder: (ctx, setSheet) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -516,7 +513,6 @@ class _PresensiScreenState extends ConsumerState<PresensiScreen> {
               ),
             ],
           ),
-        ),
       ),
     );
   }
@@ -560,15 +556,13 @@ class _PresensiTile extends StatelessWidget {
       title: Row(
         children: [
           Expanded(child: Text(p.siswaNama)),
-          if (verified)
-            const Padding(
-              padding: EdgeInsets.only(left: 6),
-              child: Icon(Icons.verified, size: 16, color: Colors.green),
-            ),
+          PkgSwap(child: verified
+              ? Icon(Icons.verified, size: 18, color: Theme.of(context).colorScheme.primary, semanticLabel: 'Terverifikasi')
+              : const SizedBox.shrink()),
         ],
       ),
       subtitle: Text(
-        '${canManage ? '${p.statusLabel} · ' : ''}${p.tanggalRingkas} · ${p.jamMasuk ?? '-'}'
+        '${p.statusLabel} · ${p.tanggalRingkas} · ${p.jamMasuk ?? '-'}'
         '${p.jamKeluar != null ? ' s.d. ${p.jamKeluar}' : ''}'
         '${p.keterangan != null && p.keterangan!.isNotEmpty ? '\n${p.keterangan}' : ''}',
       ),
@@ -592,10 +586,7 @@ class _PresensiTile extends StatelessWidget {
                       value: 'siswa', child: Text('Buka siswa')),
               ],
             )
-          : Chip(
-              label: Text(p.statusLabel),
-              visualDensity: VisualDensity.compact,
-            ),
+          : null,
       onTap: onSiswa,
     ));
   }

@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
 import '../../../core/network/paginated.dart';
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
 import '../domain/siswa.dart';
@@ -177,6 +177,7 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
   @override
   void initState() {
     super.initState();
+    _searchCtrl.text = ref.read(siswaListControllerProvider).search;
     _scrollCtrl.addListener(() {
       if (_scrollCtrl.position.pixels >=
           _scrollCtrl.position.maxScrollExtent - 300) {
@@ -213,20 +214,21 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
                 child: TextField(
                   controller: _searchCtrl,
                   textInputAction: TextInputAction.search,
+                  onChanged: (_) => setState(() {}),
                   onSubmitted: (v) => notifier.refresh(search: v.trim()),
                   decoration: InputDecoration(
                     hintText: 'Cari nama atau NIS',
                     prefixIcon: const Icon(Icons.search),
                     isDense: true,
-                    suffixIcon: _searchCtrl.text.isEmpty
-                        ? null
+                    suffixIcon: PkgSwap(child: _searchCtrl.text.isEmpty
+                        ? const SizedBox.shrink()
                         : IconButton(
                             icon: const Icon(Icons.clear),
                             onPressed: () {
                               _searchCtrl.clear();
                               notifier.refresh(search: '');
                             },
-                          ),
+                          )),
                   ),
                 ),
               ),
@@ -243,13 +245,13 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
           ),
         ),
         // Chip filter aktif — muncul/menghilang dengan animasi ukuran.
-        AnimatedSize(
-          duration: PkgMotion.tab,
-          curve: PkgMotion.curve,
+        PkgSwap(
           child: state.hasFilter
               ? Align(
+                  key: ValueKey((state.status, state.schoolGrade)),
                   alignment: Alignment.centerLeft,
-                  child: Padding(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Wrap(
                       spacing: 8,
@@ -290,13 +292,14 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
           )
         else if (state.items.isEmpty)
           Expanded(
-            child: Center(
+            child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Icon(Icons.person_search, size: 48),
                   const SizedBox(height: 12),
-                  const Text('Tidak ada siswa yang cocok.'),
+                  Text(state.hasFilter || state.search.isNotEmpty
+                      ? 'Tidak ada siswa yang cocok.' : 'Belum ada data siswa.'),
                   const SizedBox(height: 8),
                   TextButton(
                     onPressed: () {
@@ -311,7 +314,7 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
           )
         else
           Expanded(
-            child: RefreshIndicator(
+            child: PkgRefresh(
               onRefresh: notifier.refresh,
               child: ListView.separated(
                 controller: _scrollCtrl,
@@ -331,21 +334,22 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
                   }
                   final s = state.items[i];
                   // Stagger hanya untuk layar pertama supaya scroll tetap mulus.
-                  return FadeSlideIn(
-                    index: i < 12 ? i : 0,
-                    child: Card(child: _SiswaTile(
+                  return PkgStagger(
+                    key: ValueKey(s.id), index: i, id: ('siswa', s.id),
+                    child: PkgPress(child: Card(child: _SiswaTile(
                       siswa: s,
                       canManage: canManage,
                       onTap: () => context.push('/siswa/${s.id}'),
                       onEdit: () => context.push('/siswa/${s.id}/edit'),
                       onQr: () => context.push('/siswa/${s.id}/qr'),
                       onDelete: () => _confirmDelete(s, notifier),
-                    )),
+                    ))),
                   );
                 },
               ),
             ),
           ),
+        if (!state.loading && state.items.isNotEmpty)
         Padding(
           padding: const EdgeInsets.all(8),
           child: Text(
@@ -353,6 +357,8 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
+        if (canManage && MediaQuery.viewInsetsOf(context).bottom == 0)
+          const SizedBox(height: 84),
       ],
     );
   }
@@ -364,19 +370,10 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
     var status = state.status;
     var grade = state.schoolGrade;
 
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
+    FocusScope.of(context).unfocus();
+    await showPkgSheet<void>(context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            0,
-            16,
-            16 + MediaQuery.of(ctx).viewInsets.bottom,
-          ),
-          child: Column(
+        builder: (ctx, setSheet) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -437,7 +434,6 @@ class _SiswaScreenState extends ConsumerState<SiswaScreen> {
               ),
             ],
           ),
-        ),
       ),
     );
   }
@@ -496,7 +492,7 @@ class _SiswaTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: Hero(
+      leading: PkgHeroLink(
         // Tag sama dengan layar detail → avatar terbang saat navigasi.
         tag: 'siswa-avatar-${siswa.id}',
         child: CircleAvatar(

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../shared/widgets/message_bubble.dart';
+import '../../shared/motion/motion.dart';
 import '../../shared/widgets/pkg_ui.dart';
 
 import '../../core/storage/session_store.dart';
@@ -122,8 +123,8 @@ class _HistoryState extends State<_History> {
   @override
   Widget build(BuildContext context) {
     if (_failed) return _Unavailable(retry: () => _load());
-    if (_busy && _rows.isEmpty) return const Center(child: CircularProgressIndicator());
-    return RefreshIndicator(
+    if (_busy && _rows.isEmpty) return const PkgLoadingRows(label: 'Memuat pesan grup');
+    return PkgRefresh(
       onRefresh: _load,
       child: ListView.builder(
         reverse: true,
@@ -138,10 +139,8 @@ class _HistoryState extends State<_History> {
                 child: const Text('Pesan sebelumnya')) : const SizedBox.shrink();
           }
           final row = _rows[index];
-          return MessageBubble(
-            key: ValueKey(row.id), mine: row.mine, sender: row.sender,
-            time: row.time, text: row.text,
-          );
+          return PkgStagger(key: ValueKey(row.id), index: index, id: ('group', widget.id, row.id),
+            child: MessageBubble(mine: row.mine, sender: row.sender, time: row.time, text: row.text));
         },
       ),
     );

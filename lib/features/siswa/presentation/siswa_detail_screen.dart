@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/providers.dart';
+import '../../../shared/motion/motion.dart';
+import 'siswa_screen.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
 import '../domain/siswa.dart';
@@ -36,16 +38,25 @@ class SiswaDetailScreen extends ConsumerWidget {
     }
 
     final async = ref.watch(siswaDetailProvider(id));
+    // A Hero must exist on the first frame, before detail resolves. Never
+    // start a list request for direct links, or substitute list data for detail.
+    final preview = ref.exists(siswaListControllerProvider)
+        ? ref.read(siswaListControllerProvider).items.where((s) => s.id == id).firstOrNull
+        : null;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Detail Siswa')),
       body: async.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => ListView(padding: const EdgeInsets.all(16), children: [
+          if (preview != null) _Header(siswa: preview),
+          const SizedBox(height: 24),
+          const PkgSkeleton(height: 96),
+        ]),
         error: (e, _) => ErrorPanel(
           message: '$e'.replaceFirst('Exception: ', ''),
           onRetry: () => ref.invalidate(siswaDetailProvider(id)),
         ),
-        data: (siswa) => RefreshIndicator(
+        data: (siswa) => PkgRefresh(
           onRefresh: () async => ref.invalidate(siswaDetailProvider(id)),
           child: ListView(
             padding: const EdgeInsets.all(16),
@@ -111,13 +122,15 @@ class _Header extends StatelessWidget {
     final theme = Theme.of(context);
     return Row(
       children: [
-        CircleAvatar(
+        PkgHeroLink(
+          tag: 'siswa-avatar-${siswa.id}',
+          child: CircleAvatar(
           radius: 32,
           child: Text(
             siswa.nama.isEmpty ? '?' : siswa.nama.characters.first,
             style: theme.textTheme.headlineSmall,
           ),
-        ),
+        )),
         const SizedBox(width: 16),
         Expanded(
           child: Column(

@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:pkgenerus_app/features/materi/presentation/materi_pdf_reader_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pkgenerus_app/app/providers.dart';
@@ -34,6 +35,35 @@ void main() {
   });
 
   if (ApiConfig.staging) {
+    test('material PDF validates raw origin and refuses redirects and HTML', () async {
+      final dio = ApiClientFactory(sessionStore: MemorySessionStore()).dio;
+      addTearDown(dio.close);
+      final seen = <RequestOptions>[];
+      var status = 302;
+      var text = '%PDF-1.7';
+      dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+        seen.add(options);
+        handler.resolve(Response<ResponseBody>(requestOptions: options,
+          statusCode: status, data: ResponseBody.fromString(text, status)));
+      }));
+      for (final url in [
+        '', '//other.invalid/file', 'https://pkgenerus.my.id/x.pdf',
+        'http://localhost/file', 'https://user@staging.pkgenerus.my.id/x',
+        'https://staging.pkgenerus.my.id:444/x', 'file:///x', 'javascript:x',
+      ]) {
+        expect(materiShareUrl(url), isEmpty);
+        await expectLater(loadStagingPdf(dio, url, CancelToken()), throwsFormatException);
+      }
+      expect(seen, isEmpty);
+      const path = '/storage/example.pdf';
+      await expectLater(loadStagingPdf(dio, path, CancelToken()), throwsFormatException);
+      expect(seen.single.uri.toString(), '${ApiConfig.stagingOrigin}$path');
+      expect(seen.single.followRedirects, isFalse);
+      status = 200;
+      expect(await loadStagingPdf(dio, materiShareUrl(path), CancelToken()), text.codeUnits);
+      text = '<html>';
+      await expectLater(loadStagingPdf(dio, path, CancelToken()), throwsFormatException);
+    });
     test('staging has no persistent session, notifications or updater', () async {
       final scope = ProviderContainer();
       addTearDown(scope.dispose);

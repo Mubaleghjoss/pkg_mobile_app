@@ -1,14 +1,29 @@
 part of '../router.dart';
 
+// Keep offsets outside the transient ModalRoute buckets, but never across logins.
+final _tabStorage = Provider.autoDispose<PageStorageBucket>((ref) {
+  ref.watch(authControllerProvider.select((auth) => auth.session));
+  return PageStorageBucket();
+});
+
+Widget _tab(GoRouterState state, Widget child) {
+  if (state.uri.hasQuery) return _focused(state, child);
+  return Consumer(builder: (_, ref, _) => PageStorage(
+    bucket: ref.watch(_tabStorage),
+    child: KeyedSubtree(key: PageStorageKey(state.uri.path), child: child),
+  ));
+}
+
 ShellRoute _shellRoute() => ShellRoute(
-  builder: (context, state, child) => AppUpdateCoordinator(
-    child: HomeShell(state: state, child: child),
-  ),
+  builder: (context, state, child) => Consumer(builder: (_, ref, _) {
+    ref.watch(_tabStorage);
+    return AppUpdateCoordinator(child: HomeShell(state: state, child: child));
+  }),
   routes: [
-    GoRoute(path: '/', builder: (_, _) => const DashboardScreen()),
-    GoRoute(path: '/siswa', builder: (_, _) => const SiswaScreen()),
-    GoRoute(path: '/presensi', builder: (_, state) => _focused(state, const PresensiScreen())),
-    GoRoute(path: '/kelas', builder: (_, _) => const KelasScreen()),
+    GoRoute(path: '/', builder: (_, state) => _tab(state, const DashboardScreen())),
+    GoRoute(path: '/siswa', builder: (_, state) => _tab(state, const SiswaScreen())),
+    GoRoute(path: '/presensi', builder: (_, state) => _tab(state, const PresensiScreen())),
+    GoRoute(path: '/kelas', builder: (_, state) => _tab(state, const KelasScreen())),
     GoRoute(path: '/karakter', builder: (_, _) => const KarakterScreen()),
     GoRoute(path: '/materi', builder: (_, state) {
       final group = state.uri.queryParameters['group'];
@@ -21,20 +36,20 @@ ShellRoute _shellRoute() => ShellRoute(
     }),
     GoRoute(
       path: '/tugas',
-      builder: (_, state) => _focused(state, const _TasksDestination()),
+      builder: (_, state) => _tab(state, const _TasksDestination()),
     ),
-    GoRoute(path: '/belajar', builder: (_, _) => const LearningHub()),
-    GoRoute(path: '/quran', builder: (_, _) => const QuranScreen()),
+    GoRoute(path: '/belajar', builder: (_, state) => _tab(state, const LearningHub())),
+    GoRoute(path: '/quran', builder: (_, state) => _tab(state, const QuranScreen())),
     // Pamong/admin: antrean verifikasi tugas PKG siswa binaan.
-    GoRoute(path: '/verifikasi', builder: (_, state) => _focused(state, const VerifikasiScreen())),
+    GoRoute(path: '/verifikasi', builder: (_, state) => _tab(state, const VerifikasiScreen())),
     // Orang tua: dasbor monitoring anak (read-only).
     GoRoute(
       path: '/monitoring',
-      builder: (_, state) => _focused(state, const OrtuMonitoringScreen()),
+      builder: (_, state) => _tab(state, const OrtuMonitoringScreen()),
     ),
     GoRoute(
       path: NavigationPolicy.parentProfilePath,
-      builder: (_, _) => const ProfilScreen(inParentShell: true),
+      builder: (_, state) => _tab(state, const ProfilScreen(inParentShell: true)),
     ),
   ],
 );

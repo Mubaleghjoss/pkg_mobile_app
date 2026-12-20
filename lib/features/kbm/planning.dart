@@ -1,0 +1,198 @@
+part of 'kbm_screen.dart';
+
+class _Planning extends StatefulWidget {
+  const _Planning({required this.api, required this.close});
+  final KbmApi api;
+  final VoidCallback close;
+  @override
+  State<_Planning> createState() => _PlanningState();
+}
+
+class _PlanningState extends State<_Planning> {
+  int step = 0, semester = 2;
+  String grade = grades.first;
+  TimeOfDay? start;
+  final excluded = <String>{};
+  final selected = <String, List<String>>{};
+  final uuid = TextEditingController();
+  List<Json>? catalog;
+  Json? draft;
+  String? error;
+  bool busy = false, reviewed = false, attempted = false;
+  String get time => start == null ? 'Pilih jam mulai' : '${_two(start!.hour)}:${_two(start!.minute)}';
+  DateTime get first => DateTime(2027, semester == 2 ? 1 : 7);
+  DateTime get last => DateTime(2027, semester == 2 ? 7 : 13, 0);
+
+  @override
+  void dispose() {
+    uuid.dispose();
+    super.dispose();
+  }
+
+  Future<void> run(Future<void> Function() task) async {
+    if (busy) return;
+    setState(() { busy = true; error = null; });
+    try {
+      await task();
+    } catch (e) {
+      error = kbmMessage(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> pickTime() async {
+    final next = await showTimePicker(context: context, initialTime: start ?? const TimeOfDay(hour: 19, minute: 30),
+      helpText: 'Jam mulai WIB • 18:00–22:29', builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!));
+    if (next == null || !mounted) return;
+    final minutes = next.hour * 60 + next.minute;
+    setState(() {
+      if (minutes < 1080 || minutes > 1349) {
+        start = null;
+        error = 'Pilih jam mulai 18:00–22:29 WIB.';
+      } else {
+        error = null;
+        start = next;
+      }
+    });
+  }
+
+  Future<void> holiday() async {
+    final date = await showDatePicker(context: context, firstDate: first, lastDate: last,
+        initialDate: first, helpText: 'Kecualikan tanggal libur');
+    if (date != null && mounted) setState(() => excluded.add(date.toIso8601String().split('T').first));
+  }
+
+  void materials() => run(() async {
+    catalog ??= await widget.api.catalog();
+    step = 1;
+  });
+
+  void preview({bool reopen = false}) => run(() async {
+    final result = reopen ? await widget.api.reopen(uuid.text.trim()) : await widget.api.generate({
+      'semester': semester, 'start_time': time, 'excluded_dates': excluded.toList()..sort(),
+      if (selected.values.any((ids) => ids.isNotEmpty)) 'materials': {
+        for (final entry in selected.entries) if (entry.value.isNotEmpty) entry.key: entry.value,
+      },
+    });
+    if (!mounted) return;
+    uuid.text = result['id'];
+    if (reopen) {
+      semester = result['semester'];
+      final parts = (result['start_time'] as String).split(':');
+      start = TimeOfDay(hour: int.parse(parts.first), minute: int.parse(parts[1]));
+      excluded..clear()..addAll(List<String>.from(result['excluded_dates']));
+      selected.clear();
+      for (final g in grades) {
+        final ids = result['materials'] is Map ? result['materials'][g] : null;
+        if (ids is List) selected[g] = List<String>.from(ids);
+      }
+    }
+    draft = result;
+    reviewed = false;
+    attempted = false;
+    step = 2;
+  });
+
+  void publish() => run(() async {
+    if (attempted || !reviewed || !KbmApi.complete(draft!)) return;
+    attempted = true;
+    await widget.api.publish(draft!, confirmed: reviewed);
+    draft!['status'] = 'published';
+  });
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, size) => ListView(
+    key: ValueKey(step), padding: pkgPagePadding(size.maxWidth, maxWidth: 760),
+    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+    children: [
+      PkgStagger(index: 0, id: 'step-$step', child: PkgHero(
+        leading: const Icon(Icons.event_note, size: 32),
+        title: const ['Periode & libur', 'Materi PPG', 'Tinjau jadwal'][step],
+        subtitle: 'Langkah ${step + 1} dari 3 • KBM 2027')),
+      if (busy) const LinearProgressIndicator(),
+      if (error != null) _Warning(error!),
+      if (step == 0) ...period(),
+      if (step == 1) ...selection(),
+      if (step == 2) ...review(),
+    ],
+  ));
+
+  List<Widget> period() => [
+    const Text('Senin, Selasa, Jumat • SMP dan SMA paralel • 90 menit'),
+    Wrap(spacing: 8, children: [for (final sem in [2, 1]) ChoiceChip(
+      label: Text(sem == 2 ? 'Sem 2 • Jan–Jun' : 'Sem 1 • Jul–Des'), selected: semester == sem,
+      onSelected: busy || semester == sem ? null : (_) => setState(() {
+        semester = sem; excluded.clear(); selected.clear(); error = null;
+      }))]),
+    ListTile(leading: const Icon(Icons.schedule), title: Text(time), subtitle: const Text('18:00–22:29 WIB'),
+      onTap: busy ? null : pickTime),
+    const Text('Tambahkan semua libur secara manual. Mengganti semester menghapus pilihan libur dan materi.'),
+    Wrap(spacing: 6, children: [for (final day in excluded.toList()..sort()) InputChip(
+      label: Text(_date(day)), onDeleted: busy ? null : () => setState(() => excluded.remove(day)))]),
+    OutlinedButton.icon(onPressed: busy ? null : holiday, icon: const Icon(Icons.event_busy), label: const Text('Tambah libur')),
+    FilledButton(onPressed: busy || start == null ? null : materials, child: const Text('Pilih materi PPG')),
+    const Divider(height: 32),
+    TextField(controller: uuid, enabled: !busy, decoration: const InputDecoration(labelText: 'UUID draf tersimpan')),
+    TextButton(onPressed: busy ? null : () => preview(reopen: true), child: const Text('Buka kembali draf')),
+  ];
+
+  List<Widget> selection() {
+    final ids = selected[grade] ?? const <String>[];
+    final options = {for (final item in catalog!) item['id'] as String: item};
+    return [
+      const Text('Tambahan opsional setelah target terstruktur. Pilih sesuai urutan belajar, maksimal 100 per kelas.'),
+      Wrap(spacing: 6, children: [for (final g in grades) ChoiceChip(
+        label: Text('${_grade(g)} • ${selected[g]?.length ?? 0}'), selected: grade == g,
+        onSelected: busy ? null : (_) => setState(() => grade = g))]),
+      for (final (i, id) in ids.indexed) Card(child: ListTile(
+        title: Text('${i + 1}. ${options[id]?['title'] ?? 'Tidak aktif • hapus materi ini'}'),
+        trailing: IconButton(tooltip: 'Hapus pilihan', icon: const Icon(Icons.remove_circle_outline),
+            onPressed: busy ? null : () => setState(() => ids.removeAt(i))),
+        leading: IconButton(tooltip: 'Naikkan urutan', icon: const Icon(Icons.arrow_upward),
+            onPressed: busy || i == 0 ? null : () => setState(() => ids.insert(i - 1, ids.removeAt(i)))),
+      )),
+      FilledButton(onPressed: busy ? null : () => preview(), child: const Text('Buat draf baru & tinjau')),
+      TextButton(onPressed: busy ? null : () => setState(() { step = 0; error = null; }), child: const Text('Ubah periode')),
+      const PkgSectionTitle('Katalog PPG'),
+      if (options.isEmpty) const Text('Tidak ada tambahan materi aktif.'),
+      for (final entry in options.entries) CheckboxListTile(value: ids.contains(entry.key),
+        title: Text('${entry.value['title']}'), subtitle: entry.value['start_page'] == null ? null :
+            Text('Halaman ${entry.value['start_page']}–${entry.value['end_page']}'),
+        onChanged: busy || (ids.length >= 100 && !ids.contains(entry.key)) ? null : (add) => setState(() {
+          if (add == true) { (selected[grade] ??= []).add(entry.key); } else { ids.remove(entry.key); }
+        })),
+    ];
+  }
+
+  List<Widget> review() {
+    final data = draft!;
+    final sessions = rows(data['sessions']);
+    final published = data['status'] == 'published';
+    return [
+      Text('Semester $semester • $time WIB • ${sessions.length} sesi • ${excluded.length} libur'),
+      if (excluded.isNotEmpty) Text(excluded.map(_date).join(', ')),
+      const Text('Salin UUID untuk membuka draf ini kembali:'),
+      SelectableText(uuid.text),
+      if (published) ...[
+        const PkgSectionTitle('Jadwal sudah diterbitkan'),
+        FilledButton(onPressed: widget.close, child: const Text('Lihat jadwal')),
+      ] else ...[
+        if (!KbmApi.complete(data)) const _Warning('Draf belum lengkap. Perbaiki kekurangan dan buat draf baru.'),
+        for (final gap in data['gaps']) Text('• $gap'),
+        if (attempted && !busy) const _Warning('Periksa status melalui UUID. Untuk konflik, buat dan tinjau draf baru.'),
+        TextButton(onPressed: busy ? null : () => setState(() { step = 0; error = null; }),
+            child: const Text('Kembali ke pengaturan')),
+      ],
+      const PkgSectionTitle('Penugasan & target'),
+      for (final lesson in sessions) _Lesson(lesson),
+      if (KbmApi.complete(data) && !attempted) ...[
+        CheckboxListTile(value: reviewed, onChanged: (v) => setState(() => reviewed = v!),
+            title: const Text('Saya sudah memeriksa semua tanggal, libur, ketersediaan guru, dan target per kelas.')),
+        const Text('Terbitkan sekaligus untuk satu semester. Jadwal tidak dapat ditimpa.'),
+        FilledButton(onPressed: reviewed && !busy ? publish : null, child: Text('Konfirmasi terbitkan semester $semester')),
+      ],
+    ];
+  }
+}

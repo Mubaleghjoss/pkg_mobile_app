@@ -10,6 +10,7 @@ import '../features/notifications/settings.dart';
 import '../features/materi/presentation/admin_materi_screen.dart';
 import '../features/auth/application/auth_controller.dart';
 import '../features/auth/presentation/login_screen.dart';
+import '../features/kbm/kbm_screen.dart';
 import '../features/app_update/presentation/app_update_coordinator.dart';
 import '../features/calendar/presentation/calendar_screen.dart';
 import '../features/chat/presentation/chat_screen.dart';
@@ -52,7 +53,7 @@ import '../features/tugas/presentation/tugas_screen.dart';
 import '../features/verifikasi/presentation/verifikasi_screen.dart';
 import '../core/api_config.dart';
 import '../core/storage/session_store.dart';
-import '../shared/widgets/animations.dart';
+import 'package:pkgenerus_app/shared/motion/motion.dart';
 import '../shared/widgets/pkg_logo.dart';
 import '../shared/widgets/pkg_splash_screen.dart';
 import '../shared/widgets/web_page_screen.dart';
@@ -75,15 +76,12 @@ CustomTransitionPage<T> _slidePage<T>({
 }) {
   return CustomTransitionPage<T>(
     key: state.pageKey,
-    transitionDuration: PkgMotion.page,
-    reverseTransitionDuration: PkgMotion.page,
+    transitionDuration: PkgMotion.enter,
+    reverseTransitionDuration: PkgMotion.exit,
     child: child,
     transitionsBuilder: (context, animation, secondary, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: PkgMotion.curve,
-        reverseCurve: PkgMotion.reverseCurve,
-      );
+      if (!PkgMotion.enabled(context)) return child;
+      final curved = animation.drive(CurveTween(curve: PkgMotion.ease));
       return FadeTransition(
         opacity: curved,
         child: SlideTransition(
@@ -138,6 +136,9 @@ final routerProvider = Provider<GoRouter>((ref) {
         // Don't carry the previous account's page into a new login on logout.
         return _authLocation('/login', loc == '/splash' ? pendingLink : null);
       }
+      if (auth.session?.isGuru == true) {
+        return loc == '/kbm' ? null : '/kbm';
+      }
       if (authRoute && pendingLink != null) {
         // The destination goes through normal authorization on the next pass.
         return pendingLink;
@@ -151,6 +152,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         pageBuilder: (_, state) =>
             _slidePage(child: const LoginScreen(), state: state),
       ),
+      GoRoute(path: '/kbm', pageBuilder: (_, state) =>
+          _slidePage(child: const KbmScreen(), state: state)),
       GoRoute(path: '/notifications', builder: (_, _) => const InboxScreen()),
       GoRoute(
         path: '/chat/group/:id',
@@ -269,7 +272,10 @@ class HomeShell extends ConsumerWidget {
     }
 
     void goTab(int next) {
-      if (location != tabs[next].path) router.go(tabs[next].path);
+      if (location == tabs[next].path && state.uri.query.isEmpty) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      PkgMotion.haptic(context);
+      router.go(tabs[next].path);
     }
 
     final body = GestureDetector(
@@ -305,11 +311,13 @@ class HomeShell extends ConsumerWidget {
             ),
         ],
       ),
-      body: SafeArea(child: body),
+      body: SafeArea(bottom: useRail || !hasNavigation, child: body),
       floatingActionButton: _fabFor(context, auth, location),
       bottomNavigationBar: useRail || !hasNavigation
           ? null
           : NavigationBar(
+              animationDuration: PkgMotion.duration(context),
+              indicatorColor: Theme.of(context).colorScheme.primaryContainer,
               selectedIndex: index < 0 ? 0 : index,
               labelBehavior: tabs.length >= 3 &&
                       MediaQuery.sizeOf(context).width / tabs.length <
@@ -321,7 +329,7 @@ class HomeShell extends ConsumerWidget {
                 for (final tab in tabs)
                   NavigationDestination(
                     icon: Icon(tab.icon),
-                    selectedIcon: Icon(tab.icon, color: Theme.of(context).colorScheme.onPrimaryContainer),
+                    selectedIcon: Icon(_filled(tab), color: Theme.of(context).colorScheme.onPrimaryContainer),
                     label: tab.label,
                     tooltip: tab.label,
                   ),
@@ -350,6 +358,7 @@ class HomeShell extends ConsumerWidget {
                     for (final tab in tabs)
                       NavigationRailDestination(
                         icon: Icon(tab.icon),
+                        selectedIcon: Icon(_filled(tab)),
                         label: Text(tab.label),
                       ),
                   ],
@@ -361,6 +370,19 @@ class HomeShell extends ConsumerWidget {
           : scaffold,
     );
   }
+
+  IconData _filled(PrimaryDestination tab) => switch (tab.path) {
+    '/' => Icons.dashboard,
+    '/presensi' => Icons.fact_check,
+    '/tugas' => Icons.assignment_turned_in,
+    '/kelas' || '/siswa' => Icons.groups,
+    '/verifikasi' => Icons.verified,
+    '/belajar' => Icons.auto_stories,
+    '/quran' => Icons.menu_book,
+    '/monitoring' => Icons.child_care,
+    NavigationPolicy.parentProfilePath => Icons.account_circle,
+    _ => tab.icon,
+  };
 
   String _subtitle(String location, List<PrimaryDestination> tabs, int index) {
     if (index >= 0 && tabs[index].path == location) return tabs[index].label;

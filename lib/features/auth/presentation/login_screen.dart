@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api_config.dart';
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/pkg_logo.dart';
 import '../../../shared/widgets/pkg_ui.dart';
 import '../../../shared/widgets/state_widgets.dart';
@@ -24,7 +24,7 @@ void openFaceLocalDemo(BuildContext context) {
       .push(MaterialPageRoute<void>(builder: (_) => const FaceCameraScreen()));
 }
 
-/// Layar login dengan tiga jenis akun.
+/// Guru memakai endpoint yang sama dengan pamong, tanpa akses menu staf.
 ///
 /// Backend memakai tiga endpoint berbeda karena tabel akunnya berbeda:
 /// - Pamong/Admin → `POST /login` (`username` + `password`, tabel `users`)
@@ -52,10 +52,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _passwordCtrl = TextEditingController();
   bool _obscure = true;
   int _account = 0;
-  static const _roles = ['Pamong', 'Siswa', 'Orang tua'];
+  static const _roles = ['Pamong', 'Siswa', 'Orang tua', 'Guru'];
 
   ({String label, IconData icon, String hint}) get _mode =>
       switch (_account) {
+        3 => (
+          label: 'Username, email, atau nomor HP',
+          icon: Icons.school_outlined,
+          hint: 'Khusus Guru KBM. Gunakan nomor terdaftar (10–15 digit tanpa spasi).',
+        ),
         1 => (
           label: 'NIS siswa',
           icon: Icons.badge_outlined,
@@ -77,21 +82,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ),
       };
 
-  Future<void> _submit() async {
-    if (ref.read(authControllerProvider).submitting) return;
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+  Future<bool> _submit() async {
+    final auth = ref.read(authControllerProvider);
+    if (auth.submitting || auth.isAuthenticated) return false;
+    if (!(_formKey.currentState?.validate() ?? false)) return false;
     final notifier = ref.read(authControllerProvider.notifier);
     final id = _idCtrl.text.trim();
     final pass = _passwordCtrl.text;
 
-    switch (_account) {
-      case 1:
-        await notifier.loginSiswa(nis: id, password: pass);
-      case 2:
-        await notifier.loginOrtu(username: id, password: pass);
-      default:
-        await notifier.login(username: id, password: pass);
-    }
+    FocusScope.of(context).unfocus();
+    return switch (_account) {
+      1 => notifier.loginSiswa(nis: id, password: pass),
+      2 => notifier.loginOrtu(username: id, password: pass),
+      _ => notifier.login(username: id, password: pass),
+    };
   }
 
   @override
@@ -180,7 +184,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ),
                   if (auth.error != null) ...[
                     const SizedBox(height: 16),
-                    PopIn(
+                    PkgStagger(index: 0, id: 'login-error',
                       child: Semantics(
                         liveRegion: true,
                         child: Container(
@@ -212,15 +216,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                   ],
                   const SizedBox(height: 24),
-                  FilledButton(
-                    onPressed: auth.submitting ? null : _submit,
-                    child: auth.submitting
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Masuk'),
+                  PkgAsyncButton(
+                    label: 'Masuk',
+                    onPressed: auth.submitting || auth.isAuthenticated ? null : _submit,
                   ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
@@ -243,11 +241,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  Text(
-                    mode.hint,
+                  PkgSwap(child: Text(
+                    mode.hint, key: ValueKey(_account),
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodySmall,
-                  ),
+                  )),
                 ],
               ),
               ),

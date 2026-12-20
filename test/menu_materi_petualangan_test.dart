@@ -55,9 +55,10 @@ void main() {
       expect(StaffRole.of(auth.session), expected);
       expect(
         policy.redirectAuthenticated('/tugas/master'),
-        role == 'admin' ? isNull : '/',
+        role == 'admin' ? isNull : role == 'guru' ? '/kbm' : '/',
       );
-      expect(policy.redirectAuthenticated('/tugas'), role == 'admin' ? null : '/verifikasi');
+      expect(policy.redirectAuthenticated('/tugas'),
+          role == 'admin' ? null : role == 'guru' ? '/kbm' : '/verifikasi');
     }
     for (final actor in [AuthActor.siswa, AuthActor.ortu]) {
       final policy = NavigationPolicy(_auth(actor: actor, role: 'admin'));

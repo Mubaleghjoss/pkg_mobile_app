@@ -37,7 +37,16 @@ class AuthSession {
     this.phone,
     this.lastLoginAt,
     this.displayName,
+    this.mustChangePassword = false,
   });
+
+  final bool mustChangePassword;
+  bool get isGuru => actor == AuthActor.staff && role == 'guru';
+  String? get kbmRole => switch ((actor, role)) {
+    (AuthActor.siswa, 'siswa') => 'siswa',
+    (AuthActor.staff, 'teacher' || 'admin' || 'guru') => role,
+    _ => null,
+  };
 
   final String token;
   final DateTime? expiresAt;
@@ -65,6 +74,7 @@ class AuthSession {
 
   Map<String, dynamic> toJson() => {
         'token': token,
+        'must_change_password': mustChangePassword,
         'expires_at': expiresAt?.toIso8601String(),
         'username': username,
         'role': role,
@@ -82,6 +92,8 @@ class AuthSession {
     if (token is! String || token.isEmpty) return null;
     return AuthSession(
       token: token,
+      mustChangePassword: json['must_change_password'] == true ||
+          (json['role'] == 'guru' && json['must_change_password'] != false),
       expiresAt: DateTime.tryParse('${json['expires_at']}'),
       username: '${json['username'] ?? ''}',
       role: json['role'] as String?,
@@ -102,6 +114,7 @@ class AuthSession {
         token: token ?? this.token,
         expiresAt: expiresAt ?? this.expiresAt,
         username: username,
+        mustChangePassword: mustChangePassword,
         role: role,
         permissions: permissions,
         actor: actor,

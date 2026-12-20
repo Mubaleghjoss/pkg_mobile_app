@@ -54,6 +54,35 @@ Future<void> _mount(WidgetTester tester, _Repository repository, {_Catalog? cata
 void main() {
   setUpAll(() => registerFallbackValue(<String, dynamic>{}));
 
+  testWidgets('narrow scaled layout clears add action and localizes dates and empty state', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final repo = _Repository();
+    when(() => repo.list()).thenAnswer((_) async => _page([
+      _task(1, 'Tugas pertama'),
+      MasterTugas.fromJson({'id': 2, 'nama': 'Tugas kedua', 'tanggal_mulai': '2026-08-17',
+        'kategori': 'harian', 'poin': 10, 'jenis_penyelesaian': 'checklist', 'is_active': true}),
+    ]));
+    when(() => repo.list(status: 'expired')).thenAnswer((_) async => _page([]));
+    await _mount(tester, repo);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    expect(find.text('Mulai: 17 Agu 2026'), findsOneWidget);
+    final add = tester.getRect(find.widgetWithText(FilledButton, 'Tambah tugas'));
+    expect(tester.getRect(find.widgetWithText(TextButton, 'Ubah tautan karakter').last).bottom, lessThan(add.top));
+    await tester.ensureVisible(find.text('Selesai'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Selesai'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tidak ada tugas dengan status Selesai.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('filter ulang dari halaman satu dan pertahankan saat memuat lagi', (tester) async {
     final repo = _Repository();
     final ended = MasterTugas.fromJson({

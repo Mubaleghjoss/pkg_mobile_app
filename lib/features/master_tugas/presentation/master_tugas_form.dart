@@ -94,8 +94,8 @@ class _MasterTugasFormState extends ConsumerState<_MasterTugasForm> {
     if (_datesValid) _dateError = null;
   });
 
-  Future<void> _save() async {
-    if (_saving) return;
+  Future<bool> _save() async {
+    if (_saving) return false;
     final valid = _form.currentState!.validate();
     setState(() {
       _error = null;
@@ -114,12 +114,12 @@ class _MasterTugasFormState extends ConsumerState<_MasterTugasForm> {
         if (target != null) {
           Scrollable.ensureVisible(
             target,
-            duration: const Duration(milliseconds: 250),
+            duration: PkgMotion.enabled(context) ? PkgMotion.enter : Duration.zero,
             alignment: 0.15,
           );
         }
       });
-      return;
+      return false;
     }
 
     String? text(String key) {
@@ -172,10 +172,10 @@ class _MasterTugasFormState extends ConsumerState<_MasterTugasForm> {
     final result = task == null
         ? await repo.create(payload)
         : await repo.updateDetails(task.id, payload);
-    if (!mounted) return;
-    if (result.ok) {
+    if (!mounted) return false;
+    if (result.ok && result.data != null) {
       Navigator.of(context).pop(true);
-      return;
+      return true;
     }
     setState(() {
       _saving = false;
@@ -183,13 +183,18 @@ class _MasterTugasFormState extends ConsumerState<_MasterTugasForm> {
           result.error ?? 'Gagal menyimpan tugas.';
     });
     _scrollToError();
+    return false;
   }
 
   void _scrollToError() {
     if (_scroll.hasClients) {
+      if (!PkgMotion.enabled(context)) {
+        _scroll.jumpTo(0);
+        return;
+      }
       _scroll.animateTo(
         0,
-        duration: const Duration(milliseconds: 250),
+        duration: PkgMotion.enter,
         curve: Curves.easeOut,
       );
     }
@@ -396,21 +401,13 @@ class _MasterTugasFormState extends ConsumerState<_MasterTugasForm> {
                     ),
                   ],
                   const SizedBox(height: 24),
-                  FilledButton(
+                  PkgAsyncButton(
+                    label: 'Simpan tugas',
                     onPressed: _saving ? null : _save,
-                    child: _saving
-                        ? const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                              SizedBox(width: 8),
-                              Text('Menyimpan…'),
-                            ],
-                          )
-                        : const Text('Simpan tugas'),
+                    onError: (_, _) => setState(() {
+                      _saving = false;
+                      _error = 'Gagal menyimpan tugas.';
+                    }),
                   ),
                 ],
               ),

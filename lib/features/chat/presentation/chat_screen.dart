@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
 import '../../../shared/widgets/message_bubble.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/pkg_ui.dart';
 import '../../auth/application/auth_controller.dart';
 import '../data/chat_models.dart';
@@ -35,9 +36,9 @@ class ChatScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Chat')),
       body: contacts.when(
         skipLoadingOnRefresh: false,
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const PkgLoadingRows(label: 'Memuat kontak'),
         error: (_, _) => _ChatError(retry: () => ref.invalidate(chatContactsProvider)),
-        data: (items) => RefreshIndicator(
+        data: (items) => PkgRefresh(
           onRefresh: () async {
             try {
               final pending = ref.refresh(chatContactsProvider.future);
@@ -57,13 +58,15 @@ class ChatScreen extends ConsumerWidget {
                 ]);
               }
               final contact = items[index - 1];
-              return Card(child: ListTile(
-                leading: CircleAvatar(child: Text(contact.name.trim().isEmpty ? '?' : contact.name.trim().characters.first.toUpperCase())),
+              final id = ('contact', contact.type, contact.id);
+              return PkgStagger(key: ValueKey(id), id: id, index: index - 1,
+                child: PkgPress(child: Card(child: ListTile(
+                leading: _avatar(contact),
                 title: Text(contact.name),
                 subtitle: Text(contact.subtitle ?? contact.type),
                 trailing: const Icon(Icons.chat_bubble_outline),
                 onTap: () => context.push(Uri(path: '/chat', queryParameters: {'thread': '${contact.type}:${contact.id}'}).toString()),
-              ));
+              ))));
             },
           ),
         ),
@@ -71,6 +74,11 @@ class ChatScreen extends ConsumerWidget {
     );
   }
 }
+
+Widget _avatar(ChatContact contact) => PkgHeroLink(
+  tag: ('contact', contact.type, contact.id),
+  child: CircleAvatar(child: Text(contact.name.trim().isEmpty ? '?' : contact.name.trim().characters.first.toUpperCase())),
+);
 
 class _ChatError extends StatelessWidget {
   const _ChatError({required this.retry});
@@ -146,6 +154,7 @@ class _ChatConversationScreenState extends ConsumerState<ChatConversationScreen>
     if (!mounted || !identical(session, ref.read(authControllerProvider).session)) return;
     setState(() => _sending = false);
     if (result.ok && result.data != null) {
+      PkgMotion.haptic(context, success: true);
       if (_controller.text.trim() == text) _controller.clear();
       setState(() => _messages = [..._messages, result.data!]);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -163,22 +172,28 @@ class _ChatConversationScreenState extends ConsumerState<ChatConversationScreen>
         leading: BackButton(onPressed: () {
           if (context.canPop()) { context.pop(); } else { context.go('/chat'); }
         }),
-        title: Text(widget.contact.name),
+        title: Row(children: [
+          _avatar(widget.contact), const SizedBox(width: 10),
+          Expanded(child: Text(widget.contact.name, overflow: TextOverflow.ellipsis)),
+        ]),
         actions: [IconButton(tooltip: 'Muat ulang', onPressed: _loading || _sending ? null : _load, icon: const Icon(Icons.refresh))],
       ),
       body: SafeArea(child: Center(child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
         child: Column(children: [
-          Expanded(child: _loading ? const Center(child: CircularProgressIndicator())
+          Expanded(child: _loading ? const PkgLoadingRows(label: 'Memuat pesan')
             : _failed ? Center(child: _ChatError(retry: _load))
             : _messages.isEmpty ? const Center(child: Text('Belum ada pesan. Mulai percakapan.'))
             : ListView.builder(
                 reverse: true, controller: _scroll,
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: const EdgeInsets.all(16), itemCount: _messages.length,
                 itemBuilder: (_, index) {
                   final message = _messages[_messages.length - 1 - index];
-                  return MessageBubble(mine: message.isMine, sender: message.senderName,
-                    time: message.createdAt, text: message.message);
+                  final id = ('message', widget.contact.type, widget.contact.id, message.id);
+                  return PkgStagger(key: ValueKey(id), index: index, id: id,
+                    child: MessageBubble(mine: message.isMine, sender: message.senderName,
+                      time: message.createdAt, text: message.message));
                 },
               )),
           if (!_failed && !_loading) Padding(
@@ -187,8 +202,12 @@ class _ChatConversationScreenState extends ConsumerState<ChatConversationScreen>
               Expanded(child: TextField(controller: _controller, textInputAction: TextInputAction.send,
                 onSubmitted: (_) => _send(), decoration: const InputDecoration(hintText: 'Tulis pesan'))),
               const SizedBox(width: 8),
-              IconButton.filled(tooltip: 'Kirim', onPressed: _sending ? null : _send,
-                icon: _sending ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send)),
+              PkgPress(enabled: !_sending, child: IconButton.filled(
+                tooltip: _sending ? 'Mengirim' : 'Kirim', onPressed: _sending ? null : _send,
+                icon: PkgSwap(child: !_sending ? const Icon(Icons.send, key: ValueKey('send'))
+                  : PkgMotion.enabled(context) ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.hourglass_top, key: ValueKey('busy'))),
+              )),
             ]),
           ),
         ]),

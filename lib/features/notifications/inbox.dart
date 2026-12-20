@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import '../../app/navigation/notification_navigation.dart';
 import '../../app/theme.dart';
 import '../../shared/widgets/pkg_ui.dart';
+import '../../shared/motion/motion.dart';
 import 'notification_center.dart';
 
 class NotificationBell extends ConsumerWidget {
@@ -18,7 +19,7 @@ class NotificationBell extends ConsumerWidget {
     final count = ref.watch(notificationCenterProvider.select((c) => c.count));
     return IconButton(
       tooltip: 'Notifikasi',
-      icon: Badge.count(count: count, isLabelVisible: count > 0,
+      icon: Badge(label: PkgRollingNumber(count, format: (n) => n > 999 ? '999+' : '$n'), isLabelVisible: count > 0,
         child: const Icon(Icons.notifications_outlined)),
       onPressed: () => openNotificationTarget(GoRouter.of(context), '/notifications'),
     );
@@ -47,6 +48,7 @@ class _Inbox extends ConsumerStatefulWidget {
 class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
   NotificationCenter get center => widget.center;
   late final _search = TextEditingController(text: center.search);
+  final _reflow = PkgReflow();
   Timer? _debounce, _undo;
   int? _expanded, _committing;
   ({int id, bool delete})? _pending;
@@ -77,6 +79,10 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
   void _filter({bool? unread, bool? important, String? category}) {
     _debounce?.cancel();
     if (!_current) return;
+    if (unread != null || important != null || category != null) {
+      FocusScope.of(context).unfocus();
+      unawaited(PkgMotion.haptic(context));
+    }
     final key = category ?? center.category;
     _expanded = null;
     center.filter(unread ?? center.unread, key == '' ? null : key,
@@ -93,6 +99,7 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
   void _stage(Notice row, {required bool delete}) {
     if (!_current || _busy || !center.rows.contains(row) || (!delete && !row.unread)) return;
     final action = (id: row.id, delete: delete);
+    unawaited(PkgMotion.haptic(context));
     FocusScope.of(context).unfocus();
     setState(() {
       _expanded = null;
@@ -113,8 +120,8 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
     _save(() => center.mutate(id: action.id, delete: action.delete));
   }
 
-  Future<void> _save(Future<bool> Function() write) async {
-    if (!_current || _busy) return;
+  Future<bool> _save(Future<bool> Function() write) async {
+    if (!_current || _busy) return false;
     setState(() {
       _saving = true;
       _expanded = null;
@@ -125,7 +132,7 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
     } catch (_) {
       // Never surface transport or account details.
     }
-    if (!mounted || !_current) return;
+    if (!mounted || !_current) return false;
     setState(() {
       _saving = false;
       _committing = null;
@@ -135,6 +142,7 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
         content: Text('Perubahan belum tersimpan. Coba lagi.'),
       ));
     }
+    return ok;
   }
 
   void _mute(String key, bool value) => _save(() async {
@@ -158,6 +166,7 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
     final prefs = ref.watch(notificationPreferencesProvider);
     final muted = prefs.isLoading ? null : prefs.value?['muted_threads'];
     final rows = center.rows.where((row) => row.id != (_pending?.id ?? _committing)).toList();
+    if (!center.loading) _reflow.retain(center.rows.map((row) => row.id));
     final pending = _pending;
     final filtered = center.search.isNotEmpty || center.important || center.unread || center.category != null;
     return Scaffold(
@@ -175,7 +184,7 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
             FilledButton.tonalIcon(onPressed: _cancel, icon: const Icon(Icons.undo), label: const Text('Urungkan')),
           ])),
       ),
-      body: SafeArea(child: RefreshIndicator(onRefresh: center.refresh,
+      body: SafeArea(child: PkgRefresh(onRefresh: center.refresh,
         child: LayoutBuilder(builder: (context, box) => ListView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: pkgPagePadding(box.maxWidth, maxWidth: 760),
@@ -184,8 +193,8 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
             Wrap(alignment: WrapAlignment.spaceBetween, children: [
               TextButton.icon(icon: const Icon(Icons.campaign_outlined), label: const Text('Pengumuman'),
                 onPressed: () => context.push('/announcements')),
-              TextButton(onPressed: center.count == 0 || _busy ? null : () => _save(() => center.mutate()),
-                child: const Text('Tandai semua dibaca')),
+              PkgAsyncButton(label: 'Tandai semua dibaca',
+                onPressed: center.count == 0 || _busy ? null : () => _save(() => center.mutate())),
             ]),
             TextField(controller: _search, textInputAction: TextInputAction.search,
               maxLength: 100, decoration: InputDecoration(labelText: 'Cari notifikasi', counterText: '',
@@ -229,7 +238,9 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
             for (var i = 0; i < rows.length; i++) ...[
               if (i == 0 || !DateUtils.isSameDay(rows[i - 1].date, rows[i].date))
                 Padding(padding: const EdgeInsets.only(top: 16, bottom: 8), child: PkgSectionTitle(_group(rows[i].date))),
-              _card(rows[i], muted is List ? muted : null),
+              PkgReflowItem(key: ValueKey(rows[i].id), list: _reflow, id: rows[i].id, index: i,
+                child: PkgStagger(index: i, id: ('notice', rows[i].id),
+                  child: PkgPress(enabled: !_busy, child: _card(rows[i], muted is List ? muted : null)))),
             ],
             if (center.more && !center.loading) TextButton(onPressed: () => center.refresh(append: true),
               child: const Text('Muat lagi')),
@@ -343,8 +354,7 @@ class _Skeleton extends StatelessWidget {
           CircleAvatar(backgroundColor: colors.surfaceContainerHighest), const SizedBox(width: 16),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             for (final width in [.5, 1.0, .75]) FractionallySizedBox(widthFactor: width,
-              child: Container(height: 12, margin: const EdgeInsets.symmetric(vertical: 4),
-                decoration: BoxDecoration(color: colors.surfaceContainerHighest, borderRadius: BorderRadius.circular(8)))),
+              child: const Padding(padding: EdgeInsets.symmetric(vertical: 4), child: PkgSkeleton(height: 12))),
           ])),
         ]))),
     ]));

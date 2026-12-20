@@ -7,6 +7,7 @@ import '../../../core/network/paginated.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../app/navigation/notification_focus.dart';
 import '../../../shared/widgets/pkg_ui.dart';
+import '../../../shared/motion/motion.dart';
 import 'task_focus.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
@@ -70,11 +71,18 @@ final tugasRingkasanProvider =
 /// Backend memakai token siswa maupun ortu: siswa melihat miliknya, ortu
 /// melihat milik anaknya. Karena itu satu layar ini dipakai kedua peran, hanya
 /// salinan teksnya yang menyesuaikan.
-class TugasRiwayatScreen extends ConsumerWidget {
+class TugasRiwayatScreen extends ConsumerStatefulWidget {
   const TugasRiwayatScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TugasRiwayatScreen> createState() => _HistoryState();
+}
+
+class _HistoryState extends ConsumerState<TugasRiwayatScreen> {
+  final _reflow = PkgReflow();
+
+  @override
+  Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
     final isOrtu = auth.session?.actor == AuthActor.ortu;
     if (!auth.isAuthenticated || auth.session?.isExpired != false || auth.session?.actor.isGenerus != true) {
@@ -94,12 +102,15 @@ class TugasRiwayatScreen extends ConsumerWidget {
     final onlyUnverified = ref.watch(tugasRiwayatFilterProvider);
     final riwayat = ref.watch(tugasRiwayatProvider);
     final ringkasan = ref.watch(tugasRingkasanProvider);
+    if (riwayat.asData?.value case final page?) {
+      _reflow.retain(page.items.map((item) => item.id));
+    }
 
     return Scaffold(
       appBar: AppBar(
         title: Text(isOrtu ? 'Riwayat tugas anak' : 'Riwayat tugas'),
       ),
-      body: RefreshIndicator(
+      body: PkgRefresh(
         onRefresh: () async {
           ref.invalidate(tugasRingkasanProvider);
           ref.invalidate(tugasRiwayatProvider);
@@ -159,7 +170,9 @@ class TugasRiwayatScreen extends ConsumerWidget {
                 )
               else
                 PkgGrid(maxColumns: 2, minWidth: 330, children: [
-                  for (final item in page.items) _KartuRiwayat(item: item),
+                  for (final (index, item) in page.items.indexed)
+                    PkgReflowItem(key: ValueKey(item.id), list: _reflow,
+                      id: item.id, index: index, child: _KartuRiwayat(item: item)),
                 ]),
               if (page.meta.lastPage > 1 || page.meta.currentPage > 1) ...[
                 const SizedBox(height: 8),

@@ -56,6 +56,7 @@ class AuthRepository {
         expiresAt: DateTime.tryParse('${body['expires_at']}'),
         username: '${user['username'] ?? username}',
         role: user['role'] as String?,
+        mustChangePassword: user['role'] == 'guru' && user['must_change_password'] != false,
         permissions: (user['permissions'] as List?)
                 ?.map((e) => '$e')
                 .toList(growable: false) ??
@@ -224,13 +225,15 @@ class AuthRepository {
       final snapshot = ApiClientFactory.sessionUsedBy(response);
       if (snapshot == null) return _sessionChanged();
       final stored = snapshot.session;
-      final user = ((mapped.data?['user'] as Map?)?.cast<String, dynamic>()) ??
-          const <String, dynamic>{};
+      final user = (mapped.data?['user'] as Map?)?.cast<String, dynamic>() ??
+          mapped.data ?? const <String, dynamic>{};
       final refreshed = AuthSession(
         token: stored.token,
         expiresAt: stored.expiresAt,
         username: '${user['username'] ?? stored.username}',
         role: user['role'] as String? ?? stored.role,
+        mustChangePassword: (user['role'] ?? stored.role) == 'guru' &&
+            user['must_change_password'] != false,
         permissions: (user['permissions'] as List?)
                 ?.map((e) => '$e')
                 .toList(growable: false) ??
@@ -289,15 +292,16 @@ class AuthRepository {
   ///
   /// Kontrak backend: `current_password`, `new_password`, dan
   /// `new_password_confirmation` (aturan `confirmed`, minimal 8 karakter).
-  /// Password lama salah → HTTP 400. Sukses mencabut SEMUA token lain,
-  /// token milik sesi ini tetap berlaku.
+  /// Guru wajib masuk kembali setelah penggantian password.
   Future<ApiResult<String>> changePassword({
     required String currentPassword,
     required String newPassword,
+    SessionSnapshot? expected,
   }) async {
     try {
       final mapped = ApiResponseMapper.map(
-        await _dio.post<dynamic>('/change-password', data: {
+        await _dio.post<dynamic>('/change-password',
+            options: expected == null ? null : ApiClientFactory.requireSession(expected), data: {
           'current_password': currentPassword,
           'new_password': newPassword,
           'new_password_confirmation': newPassword,

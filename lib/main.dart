@@ -19,6 +19,7 @@ import 'core/notifications/fcm_push_service.dart';
 import 'core/notifications/local_notifications.dart';
 import 'features/auth/application/auth_controller.dart';
 import 'features/notifications/notification_center.dart';
+import 'shared/motion/motion.dart';
 
 Future<void> main() async {
   if (!ApiConfig.validEnvironment) throw StateError('Invalid API environment');
@@ -31,8 +32,12 @@ Future<void> main() async {
   await initializeDateFormatting('id');
   Intl.defaultLocale = 'id';
 
-  runApp(const ProviderScope(child: PkgApp()));
-  if (!ApiConfig.staging) unawaited(warmUpFirebaseMessaging());
+  final motion = await MotionPreferences.load();
+  runApp(ProviderScope(
+    overrides: [initialMotionProvider.overrideWithValue(motion)],
+    child: const PkgApp(),
+  ));
+
 }
 
 class PkgApp extends ConsumerStatefulWidget {
@@ -62,7 +67,7 @@ class _PkgAppState extends ConsumerState<PkgApp> {
     );
     _fcm.setRouteHandler(_onNotificationRoute);
     _fcm.allowForeground = (id) async {
-      if (!mounted) return false;
+      if (!mounted || ref.read(authControllerProvider).session?.isGuru == true) return false;
       final center = ref.read(notificationCenterProvider);
       unawaited(center.refresh());
       final row = await center.resolve(id);
@@ -85,7 +90,9 @@ class _PkgAppState extends ConsumerState<PkgApp> {
         final local = _notifications;
         if (local is FlutterLocalNotifikasi) unawaited(local.clear());
       }
-      _fcm.setSession(next.isAuthenticated ? next.session : null);
+      final guru = next.session?.isGuru == true;
+      if (guru) _pendingStartupRoute = null;
+      _fcm.setSession(next.isAuthenticated && !guru ? next.session : null);
       if (next.isAuthenticated) {
         final route = _pendingStartupRoute;
         _pendingStartupRoute = null;
@@ -108,6 +115,7 @@ class _PkgAppState extends ConsumerState<PkgApp> {
 
   void _resumeNotifications() {
     unawaited(_initLocalNotifications());
+    if (ref.read(authControllerProvider).session?.isGuru == true) return;
     unawaited(_fcm.retry());
     if (ref.read(authControllerProvider).isAuthenticated) {
       unawaited(ref.read(notificationCenterProvider).refresh());
@@ -119,6 +127,7 @@ class _PkgAppState extends ConsumerState<PkgApp> {
     final auth = ref.read(authControllerProvider);
     final id = notificationId(route);
     final session = auth.session;
+    if (session?.isGuru == true) return;
     if (!auth.isAuthenticated || session == null) {
       // Retain only the untrusted key across startup/login, never logout.
       if (_acceptColdLocalTap && id != null) _pendingStartupRoute = '/notifications/$id';
@@ -146,21 +155,28 @@ class _PkgAppState extends ConsumerState<PkgApp> {
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final motion = ref.watch(motionProvider);
 
     return MaterialApp.router(
       title: ApiConfig.staging ? 'PKG STAGING' : 'PKG Panunggangan',
-      builder: ApiConfig.staging
-          ? (context, child) => Column(children: [
-              const ColoredBox(
-                color: Colors.deepOrange,
-                child: SafeArea(bottom: false, child: Center(child: Text(
-                  'STAGING • Hanya akun uji',
-                  style: TextStyle(color: Colors.white, fontSize: 14),
-                ))),
-              ),
-              Expanded(child: child!),
-            ])
-          : null,
+      themeAnimationDuration: motion.mode == PkgMotionMode.system && PkgMotion.enabled(context)
+          ? PkgMotion.enter : Duration.zero,
+      builder: (context, child) => PkgMotionScope(
+        preferences: motion,
+        child: ApiConfig.staging ? Column(children: [
+          const Material(
+            color: Color(0xFF933600),
+            child: SafeArea(bottom: false, child: Center(child: Text(
+              'STAGING • Hanya akun uji',
+              style: TextStyle(color: Colors.white, fontSize: 12, height: 1.5,
+                  fontWeight: FontWeight.w700, decoration: TextDecoration.none),
+            ))),
+          ),
+          Expanded(child: Builder(builder: (context) => MediaQuery.removePadding(
+            context: context, removeTop: true, child: child!,
+          ))),
+        ]) : child!,
+      ),
       themeMode: themeMode,
       debugShowCheckedModeBanner: false,
       theme: PkgTheme.light(),

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/providers.dart';
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../../auth/application/auth_controller.dart';
 import '../application/presensi_access.dart';
@@ -88,11 +88,12 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
     return (list == null || list.isEmpty) ? null : list.first;
   }
 
+  Widget _field({int index = 0, required Widget child}) => PkgStagger(
+    index: index, id: ('attendance-form', widget.id, index), child: child,
+  );
+
   Future<void> _pickSiswa() async {
-    final picked = await showModalBottomSheet<ManualAttendanceStudent>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
+    final picked = await showPkgSheet<ManualAttendanceStudent>(context,
       builder: (_) => const _SiswaPicker(),
     );
     if (mounted && picked != null) {
@@ -108,12 +109,12 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
       ? auth.canEditAttendance
       : auth.canCreateManualAttendance;
 
-  Future<void> _submit() async {
-    if (_submitting || !_canSubmit(ref.read(authControllerProvider))) return;
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+  Future<bool> _submit() async {
+    if (_submitting || !_canSubmit(ref.read(authControllerProvider))) return false;
+    if (!(_formKey.currentState?.validate() ?? false)) return false;
     if (!widget.isEdit && _siswa == null) {
       setState(() => _error = 'Pilih siswa terlebih dahulu.');
-      return;
+      return false;
     }
 
     setState(() {
@@ -148,7 +149,7 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
             keterangan: _keterangan.text.trim(),
           );
 
-    if (!mounted) return;
+    if (!mounted) return false;
     if (result.ok && result.data != null) {
       ref.invalidate(presensiStatistikProvider);
       if (widget.isEdit) {
@@ -174,7 +175,7 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
         if (!widget.isEdit) ref.invalidate(presensiListControllerProvider);
         context.go('/presensi');
       }
-      return;
+      return true;
     }
 
     setState(() {
@@ -182,6 +183,7 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
       _error = result.error ?? 'Gagal menyimpan presensi.';
       _fieldErrors = result.fieldErrors;
     });
+    return false;
   }
 
   @override
@@ -241,7 +243,7 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            FadeSlideIn(
+            _field(
               child: widget.isEdit
                   ? ListTile(
                       contentPadding: EdgeInsets.zero,
@@ -270,7 +272,7 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
             ),
             const SizedBox(height: 12),
             if (!widget.isEdit)
-              FadeSlideIn(
+              _field(
                 index: 1,
                 child: InkWell(
                   onTap: _pickTanggal,
@@ -285,7 +287,7 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
                 ),
               ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            _field(
               index: 2,
               child: DropdownButtonFormField<StatusPresensi>(
                 initialValue: _status,
@@ -313,7 +315,7 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            _field(
               index: 3,
               child: Row(
                 children: [
@@ -338,7 +340,7 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            FadeSlideIn(
+            _field(
               index: 4,
               child: TextFormField(
                 controller: _keterangan,
@@ -358,16 +360,14 @@ class _PresensiFormScreenState extends ConsumerState<PresensiFormScreen> {
               ),
             ],
             const SizedBox(height: 24),
-            FilledButton.icon(
+            PkgAsyncButton(
               onPressed: _submitting ? null : _submit,
-              icon: _submitting
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.save_outlined),
-              label: Text(_submitting ? 'Menyimpan…' : 'Simpan'),
+              icon: Icons.save_outlined,
+              label: 'Simpan',
+              onError: (_, _) => setState(() {
+                _submitting = false;
+                _error = 'Gagal menyimpan presensi.';
+              }),
             ),
           ],
         ),
@@ -527,9 +527,9 @@ class _SiswaPickerState extends ConsumerState<_SiswaPicker> {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.7,
+      height: ((MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * .7).clamp(200.0, 640.0),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 2),
         child: Column(
           children: [
             TextField(

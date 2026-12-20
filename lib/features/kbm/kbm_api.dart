@@ -1,0 +1,109 @@
+import 'package:dio/dio.dart';
+
+import '../../core/network/api_client.dart';
+import '../../core/storage/session_store.dart';
+
+typedef Json = Map<String, dynamic>;
+const grades = ['smp_7', 'smp_8', 'smp_9', 'sma_10', 'sma_11', 'sma_12'];
+const journalFields = {
+  'admin': {'evaluation': 'Evaluasi'},
+  'teacher': {'observation': 'Observasi'},
+  'siswa': {'reflection': 'Refleksi'},
+  'guru': {'notes': 'Catatan pelaksanaan', 'obstacles': 'Kendala (opsional)', 'follow_up': 'Tindak lanjut (opsional)'},
+};
+const realization = {
+  'terlaksana': 'Terlaksana', 'sebagian': 'Sebagian', 'tidak_terlaksana': 'Tidak terlaksana',
+};
+
+class KbmError implements Exception {
+  const KbmError(this.message, [this.status]);
+  final String message;
+  final int? status;
+}
+
+String kbmMessage(Object error) => error is KbmError ? error.message :
+    'KBM 2027 belum tersedia. Periksa koneksi atau coba lagi nanti.';
+
+List<Json> rows(dynamic value) => List<Json>.from(value as List);
+
+class KbmApi {
+  KbmApi(this.dio, this.store, this.owner);
+  final Dio dio;
+  final SessionStore store;
+  final AuthSession owner;
+
+  Future<dynamic> _call(String path, {String method = 'GET', Json? body, String? month}) async {
+    final snapshot = await store.readSnapshot();
+    if (snapshot == null || !identical(snapshot.session, owner) || owner.isExpired ||
+        owner.kbmRole == null || (owner.isGuru && owner.mustChangePassword) ||
+        (!path.startsWith('sessions') && owner.kbmRole != 'admin')) {
+      throw const KbmError('Sesi tidak sesuai. Silakan masuk kembali.');
+    }
+    final response = await dio.request<dynamic>('/kbm/$path', data: body,
+        queryParameters: month == null ? null : {'month': month},
+        options: ApiClientFactory.requireSession(snapshot)..method = method);
+    if (!snapshot.isSameSession(await store.readSnapshot())) {
+      throw const KbmError('Sesi telah berubah.');
+    }
+    final result = ApiResponseMapper.map(response);
+    if (!result.ok) {
+      throw KbmError(switch (result.statusCode) {
+        403 => 'Akses KBM belum tersedia untuk akun ini.',
+        404 => 'KBM atau data yang dipilih belum tersedia.',
+        409 => 'Data berubah atau belum memenuhi syarat. Muat ulang sesi atau buat draf baru dan periksa kembali.',
+        422 => 'Periksa kembali isian, batas materi, dan waktu kegiatan.',
+        429 => 'Terlalu banyak permintaan. Coba lagi dalam satu menit.',
+        _ => 'Layanan KBM belum tersedia. Coba lagi nanti.',
+      }, result.statusCode);
+    }
+    final role = result.data?['role'];
+    if (role != null && role != owner.kbmRole) throw const KbmError('Peran akun tidak sesuai.');
+    return result.data?['data'];
+  }
+
+  Future<List<Json>> sessions(String month) async => rows(await _call('sessions', month: month));
+  Future<Json> detail(String id) async => await _call('sessions/${Uri.encodeComponent(id)}') as Json;
+  Future<Json> save(Json session, Json fields) async {
+    if (session['can_submit'] != true) throw const KbmError('Jurnal belum dibuka.');
+    final body = <String, String>{};
+    for (final key in journalFields[owner.kbmRole]!.keys) {
+      final text = (fields[key] as String? ?? '').trim();
+      if (text.runes.length > 2000 || (text.isEmpty && !{'obstacles', 'follow_up'}.contains(key))) {
+        throw const KbmError('Lengkapi jurnal, maksimal 2.000 karakter per kolom.');
+      }
+      if (text.isNotEmpty) body[key] = text;
+    }
+    if (owner.isGuru) {
+      final status = fields['realization_status'];
+      if (!realization.containsKey(status)) throw const KbmError('Pilih status pelaksanaan.');
+      body['realization_status'] = status as String;
+    }
+    final id = Uri.encodeComponent(session['id'] as String);
+    return await _call('sessions/$id/journal', method: 'PUT', body: body) as Json;
+  }
+
+  Future<List<Json>> catalog() async => rows(await _call('catalog'));
+  Future<Json> generate(Json plan) async => await _call('drafts', method: 'POST', body: plan) as Json;
+  Future<Json> reopen(String id) async {
+    if (!RegExp(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$').hasMatch(id)) {
+      throw const KbmError('Masukkan UUID draf yang lengkap.');
+    }
+    return await _call('drafts/$id') as Json;
+  }
+
+  static bool complete(Json draft) => draft['status'] == 'draft' && draft['publishable'] == true &&
+      (draft['gaps'] as List).isEmpty && (draft['sessions'] as List).isNotEmpty &&
+      rows(draft['sessions']).every((s) => '${s['teacher'] ?? ''}'.trim().isNotEmpty);
+
+  final _attempts = <String>{};
+  Future<void> publish(Json draft, {required bool confirmed}) async {
+    final id = draft['id'] as String;
+    if (!confirmed || !complete(draft) || !_attempts.add(id)) {
+      throw const KbmError('Periksa draf atau buka kembali status penerbitan.');
+    }
+    final data = await _call('drafts/${Uri.encodeComponent(id)}/publish', method: 'POST', body: {'confirm': true});
+    if (data?['id'] != id || data?['status'] != 'published') {
+      throw const KbmError('Periksa status draf sebelum melanjutkan.');
+    }
+  }
+}

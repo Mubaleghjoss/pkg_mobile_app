@@ -60,7 +60,12 @@ class ApiClientFactory {
           }
           final snapshot = await _sessionStore.readSnapshot();
           final expected = options.extra[_expectedSessionKey] as SessionSnapshot?;
-          if (expected != null && !expected.isSameSession(snapshot)) {
+          final session = snapshot?.session;
+          final blockedGuru = session != null && session.isGuru &&
+              !const {'/me', '/logout', '/change-password'}.contains(options.path) &&
+              (session.mustChangePassword || (options.path != '/refresh' &&
+                  !options.path.startsWith('/kbm/sessions')));
+          if (blockedGuru || (expected != null && !expected.isSameSession(snapshot))) {
             handler.reject(DioException.requestCancelled(
               requestOptions: options,
               reason: 'Sesi telah berubah.',

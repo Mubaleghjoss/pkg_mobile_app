@@ -1,12 +1,14 @@
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../../core/api_config.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../../shared/widgets/pkg_ui.dart';
+import '../../shared/motion/motion.dart';
 import '../materi/presentation/admin_pdf_picker.dart';
 import '../notifications/notification_center.dart';
 import 'announcement_repository.dart';
@@ -151,7 +153,7 @@ class _AnnouncementsState extends ConsumerState<_Announcements> {
     if (!mounted) return;
     final image = MemoryImage(data);
     try {
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Consumer(
+      await Navigator.of(context).push(pkgRoute<void>(context, builder: (_) => Consumer(
         builder: (context, ref, _) => Scaffold(
           appBar: AppBar(title: const Text('Lampiran')),
           body: ref.watch(announcementRepositoryProvider) != repo
@@ -186,10 +188,14 @@ class _AnnouncementsState extends ConsumerState<_Announcements> {
           title: Text(admin ? 'Kelola pengumuman' : 'Pengumuman'),
           actions: [IconButton(tooltip: 'Muat ulang', onPressed: busy ? null : load, icon: const Icon(Icons.refresh))],
         ),
-        body: RefreshIndicator(onRefresh: load, child: ListView(
+        body: PkgRefresh(onRefresh: load, child: ListView(
           key: ValueKey((page, unread, id)), physics: const AlwaysScrollableScrollPhysics(),
           padding: pkgPagePadding(MediaQuery.sizeOf(context).width, maxWidth: 760), children: [
-            if (busy) const LinearProgressIndicator(),
+            if (busy && id != null && detail == null)
+              PkgHeroLink(tag: ('announcement', admin, id), child: const PkgSkeleton(height: 120))
+            else if (busy && id == null && rows.isEmpty)
+              Semantics(label: 'Memuat pengumuman', child: const PkgSkeleton(height: 80))
+            else if (busy) const LinearProgressIndicator(),
             if (error != null) ListTile(title: Text(error!), trailing: TextButton(onPressed: load, child: const Text('Coba lagi'))),
             if (id == null) ...listing() else if (detail != null) ...article(detail!)
             else if (!admin && error != null)
@@ -207,8 +213,12 @@ class _AnnouncementsState extends ConsumerState<_Announcements> {
     if (admin) FilledButton.icon(onPressed: busy ? null : () => setState(() => editing = true),
         icon: const Icon(Icons.add), label: const Text('Buat draf'))
     else Wrap(spacing: 8, children: [
-      FilterChip(label: Text('Belum dibaca ($count)'), selected: unread,
-        onSelected: busy ? null : (v) { unread = v; changePage(1); }),
+      FilterChip(label: PkgRollingNumber(count, format: (n) => 'Belum dibaca ($n)'), selected: unread,
+        onSelected: busy ? null : (v) {
+          PkgMotion.haptic(context);
+          unread = v;
+          changePage(1);
+        }),
       TextButton(onPressed: busy || count == 0 ? null : () async {
         if (await _confirm(context, 'Tandai semua dibaca', 'Termasuk pengumuman di halaman lain.')) {
           await run(() async { await markRead(); page = 1; await fetchList(); });
@@ -216,14 +226,17 @@ class _AnnouncementsState extends ConsumerState<_Announcements> {
       }, child: const Text('Tandai semua dibaca')),
     ]),
     if (rows.isEmpty && !busy && error == null) const Center(child: Text('Tidak ada pengumuman.')),
-    for (final row in rows) Card(child: ListTile(
+    for (final (index, row) in rows.indexed)
+      PkgStagger(key: ValueKey(row['id']), id: ('announcement', admin, row['id']), index: index,
+        child: PkgPress(enabled: !busy, child: PkgHeroLink(tag: ('announcement', admin, row['id']),
+        child: Card(child: ListTile(
       onTap: busy ? null : () => open(row['id'] as int),
       leading: CircleAvatar(child: Icon(row['priority'] == 'important' ? Icons.priority_high :
           admin ? Icons.campaign_outlined : row['read_at'] == null ? Icons.mark_email_unread_outlined : Icons.drafts_outlined)),
       title: Text('${row['title']}', style: TextStyle(fontWeight: !admin && row['read_at'] == null ? FontWeight.bold : null)),
       subtitle: Text('${row['priority'] == 'important' ? 'Penting • ' : ''}${_status(row)}\n${_date(row['published_at'] ?? row['publish_at'] ?? row['created_at'])}'),
       trailing: Icon(row['has_image'] == true || row['has_pdf'] == true ? Icons.attach_file : Icons.chevron_right),
-    )),
+    ))))),
     if (last > 1 || page > 1) Row(mainAxisAlignment: MainAxisAlignment.center, children: [
       IconButton(tooltip: 'Sebelumnya', onPressed: busy || page <= 1 ? null : () => changePage(page - 1), icon: const Icon(Icons.chevron_left)),
       Text('$page / $last'),
@@ -234,13 +247,14 @@ class _AnnouncementsState extends ConsumerState<_Announcements> {
   List<Widget> article(Map item) {
     final link = announcementLink('${item['link']}');
     return [
-      PkgHero(title: '${item['title']}', subtitle: '${item['priority'] == 'important' ? 'Penting • ' : ''}${_status(item)}'),
+      PkgHeroLink(tag: ('announcement', admin, id), child: Material(type: MaterialType.transparency,
+        child: PkgHero(title: '${item['title']}', subtitle: '${item['priority'] == 'important' ? 'Penting • ' : ''}${_status(item)}'))),
       const SizedBox(height: 16),
       if (item['published_at'] != null || item['publish_at'] != null) Text('Terbit: ${_date(item['published_at'] ?? item['publish_at'])}'),
       if (item['expires_at'] != null) Text('Berakhir: ${_date(item['expires_at'])}'),
       const Divider(height: 32), SelectableText('${item['body']}', style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.55)),
       const SizedBox(height: 16),
-      if (link != null) TextButton.icon(icon: const Icon(Icons.open_in_new), label: Text('Buka di browser: $link'),
+      if (!ApiConfig.staging && link != null) TextButton.icon(icon: const Icon(Icons.open_in_new), label: Text('Buka di browser: $link'),
         onPressed: busy ? null : () => run(() async {
           try {
             await const MethodChannel('pkgenerus/announcements').invokeMethod<void>('openLink', link.toString());

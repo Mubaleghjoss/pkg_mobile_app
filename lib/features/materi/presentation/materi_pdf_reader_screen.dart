@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -51,7 +52,9 @@ Future<String> _downloadPdfForShare({
 /// Pada build production, origin lokal diganti dengan origin [ApiConfig.baseUrl]
 /// sehingga tautan yang masuk ke WhatsApp dapat dibuka dari HP sungguhan.
 String materiShareUrl(String rawUrl, {String? baseUrl}) =>
-    _materiShareUrl(rawUrl, baseUrl ?? ApiConfig.baseUrl);
+    ApiConfig.staging
+        ? ApiConfig.stagingMediaUri(rawUrl)?.toString() ?? ''
+        : _materiShareUrl(rawUrl, baseUrl ?? ApiConfig.baseUrl);
 
 String _materiShareUrl(String rawUrl, String baseUrl) {
   final parsed = Uri.tryParse(rawUrl.trim());
@@ -147,7 +150,10 @@ class MateriPdfReaderScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (ApiConfig.staging) {
-      return Scaffold(appBar: AppBar(title: const Text('PDF nonaktif di staging')));
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(child: _StagingPdf(key: ValueKey(url), url: url)),
+      );
     }
     final dio = ref.read(dioProvider);
     final uri = Uri.tryParse(url);
@@ -177,6 +183,72 @@ class MateriPdfReaderScreen extends ConsumerWidget {
       ))),
     );
   }
+}
+
+Future<Uint8List> loadStagingPdf(Dio dio, String url, CancelToken cancel) async {
+  final uri = ApiConfig.stagingMediaUri(url);
+  if (uri == null) throw const FormatException();
+  final response = await dio.getUri<ResponseBody>(uri,
+    cancelToken: cancel,
+    options: Options(responseType: ResponseType.stream, followRedirects: false,
+        headers: {'Accept': 'application/pdf'}),
+  );
+  final body = response.data;
+  if (body == null) throw const FormatException();
+  try {
+    if (response.statusCode != 200 || response.redirects.isNotEmpty ||
+        !ApiConfig.permits(response.realUri)) {
+      await body.stream.listen(null).cancel();
+      throw const FormatException();
+    }
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in body.stream) {
+      if (buffer.length + chunk.length > 32 * 1024 * 1024) {
+        throw const FormatException();
+      }
+      buffer.add(chunk);
+    }
+    final bytes = buffer.takeBytes();
+    if (bytes.length < 5 || String.fromCharCodes(bytes, 0, 5) != '%PDF-') {
+      throw const FormatException();
+    }
+    return bytes;
+  } on FormatException {
+    cancel.cancel();
+    rethrow;
+  }
+}
+
+class _StagingPdf extends ConsumerStatefulWidget {
+  const _StagingPdf({super.key, required this.url});
+  final String url;
+
+  @override
+  ConsumerState<_StagingPdf> createState() => _StagingPdfState();
+}
+
+class _StagingPdfState extends ConsumerState<_StagingPdf> {
+  final cancel = CancelToken();
+  late final data = loadStagingPdf(ref.read(dioProvider), widget.url, cancel);
+
+  @override
+  void dispose() {
+    cancel.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: data,
+    builder: (context, snapshot) {
+      const error = _ErrorView(message: 'PDF tidak dapat dibuka di staging.');
+      if (snapshot.hasError) return error;
+      final bytes = snapshot.data;
+      if (bytes == null) return const Center(child: CircularProgressIndicator());
+      return PdfViewer.data(bytes, sourceName: 'staging-${identityHashCode(bytes)}',
+        params: PdfViewerParams(errorBannerBuilder: (_, _, _, _) => error));
+    },
+  );
 }
 
 class _ErrorView extends StatelessWidget {

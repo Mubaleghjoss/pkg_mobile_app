@@ -173,7 +173,9 @@ class AuthController extends Notifier<AuthState> {
     }
     if (snapshot != null) {
       try {
-        await ref.read(fcmPushServiceProvider).revokeCurrentToken(snapshot);
+        if (!session.isGuru) {
+          await ref.read(fcmPushServiceProvider).revokeCurrentToken(snapshot);
+        }
       } catch (_) {
         // Push cleanup is best effort; do not block logout if it fails.
       }

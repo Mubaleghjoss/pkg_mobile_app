@@ -8,7 +8,7 @@ import '../../../shared/widgets/schedule_focus.dart';
 import '../../../app/providers.dart';
 import '../../../core/storage/session_store.dart';
 import '../../auth/application/auth_controller.dart';
-import '../../../shared/widgets/animations.dart';
+import 'package:pkgenerus_app/shared/motion/motion.dart';
 import '../../../shared/widgets/pkg_ui.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../data/ortu_models.dart';
@@ -16,7 +16,7 @@ import '../data/ortu_repository.dart';
 
 final _parentSessionProvider = Provider<AuthSession?>((ref) {
   final auth = ref.watch(authControllerProvider);
-  return auth.isAuthenticated && auth.session?.actor == AuthActor.ortu
+  return auth.isAuthenticated && auth.session?.actor == AuthActor.ortu && auth.session?.isExpired == false
       ? auth.session
       : null;
 });
@@ -69,7 +69,7 @@ class OrtuMonitoringScreen extends ConsumerWidget {
 
     final focus = NotificationFocus.maybeOf(context);
     final attendance = focus?.type == 'attendance_record' || focus?.type == 'attendance_schedule';
-    return ScheduleFocus(child: RefreshIndicator(
+    return ScheduleFocus(child: PkgRefresh(
       key: ObjectKey(session),
       onRefresh: () async {
         final hadSummary = async.hasValue;
@@ -82,7 +82,7 @@ class OrtuMonitoringScreen extends ConsumerWidget {
         ]);
       },
       child: async.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const Padding(padding: EdgeInsets.all(16), child: PkgSkeleton(height: 136)),
         error: (e, _) => ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           children: [
@@ -107,8 +107,13 @@ class OrtuMonitoringScreen extends ConsumerWidget {
                   _riwayatPresensi(context, ref),
                 ],
                 _sectionHeading(context, 'Ringkasan progres'),
-                _bagianTugas(context, r.tugas),
-                _bagianQuran(context, r.quran),
+                const Card(child: NavigationLink(
+                  path: '/kalender', label: 'Agenda anak', icon: Icons.calendar_month_outlined,
+                )),
+                PkgGrid(key: const ValueKey('monitoring'), minWidth: 288, maxColumns: 2, children: [
+                  _bagianTugas(context, r.tugas),
+                  _bagianQuran(context, r.quran),
+                ]),
                 if (!attendance) _bagianPresensi(context, r.presensi),
                 _sectionHeading(context, 'Lihat detail anak'),
                 const _ParentLinks(),
@@ -159,7 +164,8 @@ class OrtuMonitoringScreen extends ConsumerWidget {
           children: [
             _judul(context, 'Tugas PKG', Icons.checklist_outlined),
             const SizedBox(height: 12),
-            AnimatedBar(value: t.persentase / 100),
+            PkgProgressRing(value: t.persentase / 100, size: 44,
+                child: const Icon(Icons.verified_outlined)),
             const SizedBox(height: 8),
             Text(
               '${t.terverifikasi} dari ${t.totalTugasAktif} tugas aktif '
@@ -167,13 +173,12 @@ class OrtuMonitoringScreen extends ConsumerWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                _mini(context, 'Terverifikasi', '${t.terverifikasi}',
+            PkgGrid(minWidth: 66, children: [
+                _mini(context, 'Terverifikasi', t.terverifikasi,
                     Colors.green),
-                _mini(context, 'Menunggu', '${t.menungguVerifikasi}',
+                _mini(context, 'Menunggu', t.menungguVerifikasi,
                     Colors.orange),
-                _mini(context, 'Poin', '${t.poinTerverifikasi}',
+                _mini(context, 'Poin', t.poinTerverifikasi,
                     Theme.of(context).colorScheme.primary),
               ],
             ),
@@ -195,16 +200,15 @@ class OrtuMonitoringScreen extends ConsumerWidget {
           children: [
             _judul(context, 'Bacaan Al-Quran', Icons.menu_book_outlined),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                _mini(context, 'Terverifikasi', '${q.terverifikasiTotal}',
+            PkgGrid(minWidth: 66, children: [
+                _mini(context, 'Terverifikasi', q.terverifikasiTotal,
                     Colors.green),
-                _mini(context, 'Bulan ini', '${q.terverifikasiBulanIni}',
+                _mini(context, 'Bulan ini', q.terverifikasiBulanIni,
                     Theme.of(context).colorScheme.primary),
-                _mini(context, 'Menunggu', '${q.menungguVerifikasi}',
+                _mini(context, 'Menunggu', q.menungguVerifikasi,
                     Colors.orange),
                 if (q.ditolak > 0)
-                  _mini(context, 'Ditolak', '${q.ditolak}', Colors.red),
+                  _mini(context, 'Ditolak', q.ditolak, Colors.red),
               ],
             ),
             if (q.terakhirMembaca != null) ...[
@@ -232,7 +236,7 @@ class OrtuMonitoringScreen extends ConsumerWidget {
           children: [
             _judul(context, 'Kehadiran', Icons.fact_check_outlined),
             const SizedBox(height: 12),
-            AnimatedBar(value: p.persentaseKehadiran / 100),
+            LinearProgressIndicator(value: (p.persentaseKehadiran / 100).clamp(0.0, 1.0)),
             const SizedBox(height: 8),
             Text(
               '${p.persentaseKehadiran.toStringAsFixed(1)}% kehadiran '
@@ -443,11 +447,10 @@ class OrtuMonitoringScreen extends ConsumerWidget {
         ],
       );
 
-  Widget _mini(BuildContext context, String label, String nilai, Color warna) =>
-      Expanded(
-        child: Column(
+  Widget _mini(BuildContext context, String label, int nilai, Color warna) =>
+      Column(
           children: [
-            Text(
+            PkgRollingNumber(
               nilai,
               style: Theme.of(context)
                   .textTheme
@@ -460,7 +463,6 @@ class OrtuMonitoringScreen extends ConsumerWidget {
               textAlign: TextAlign.center,
             ),
           ],
-        ),
       );
 
   Widget _pil(String teks, Color warna) => Chip(
@@ -493,11 +495,7 @@ class _ParentLinks extends StatelessWidget {
           icon: Icons.auto_stories_outlined,
           subtitle: 'Doa, materi, dan karakter',
         ),
-        NavigationLink(
-          path: '/kalender',
-          label: 'Agenda anak',
-          icon: Icons.calendar_month_outlined,
-        ),
+
       ],
     ),
   );

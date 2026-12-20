@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:pkgenerus_app/shared/motion/motion.dart';
 
 import '../../core/storage/session_store.dart';
 import 'pencapaian_pkg.dart';
@@ -175,7 +176,6 @@ class _VerifiedCharacterMetric extends StatelessWidget {
     final total = karakter.total;
     final progress = total == 0 ? 0.0 : (verified / total).clamp(0.0, 1.0);
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
 
     return Semantics(
       container: true,
@@ -184,17 +184,7 @@ class _VerifiedCharacterMetric extends StatelessWidget {
       value: total == 0 ? empty : '$verified dari $total karakter.',
       child: Row(
         children: [
-          SizedBox.square(
-            dimension: 48,
-            child: CircularProgressIndicator(
-              value: progress,
-              color: colors.primary,
-              backgroundColor: colors.surfaceContainerHighest,
-              strokeWidth: 5,
-              strokeCap: StrokeCap.butt,
-              trackGap: 0,
-            ),
-          ),
+          PkgProgressRing(value: progress, size: 48, child: const Icon(Icons.eco_outlined)),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

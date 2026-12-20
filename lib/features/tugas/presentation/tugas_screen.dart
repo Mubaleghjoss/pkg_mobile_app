@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import 'package:pkgenerus_app/shared/motion/motion.dart';
+import '../../dashboard/presentation/student_summary.dart';
 import '../../../app/navigation/navigation_hubs.dart';
 import '../../../app/navigation/notification_focus.dart';
 import '../../../shared/widgets/pkg_ui.dart';
@@ -91,12 +93,12 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
     ref.read(verifikasiWatcherProvider).periksa(terverifikasi);
   }
 
-  Future<void> _kerjakan(TugasPkg t, TugasHarianMeta meta, [VoidCallback? done]) async {
+  Future<bool> _kerjakan(TugasPkg t, TugasHarianMeta meta, [VoidCallback? done]) async {
     final session = ref.read(authControllerProvider).session;
     if (session == null || session.actor != AuthActor.siswa || session.isExpired ||
         meta.readOnly || _mengirim != null || t.id <= 0 || t.sudahDikerjakan ||
         t.blockedByWebProof || (meta.maxDate != null && meta.date != meta.maxDate)) {
-      return;
+      return false;
     }
 
     int? clicks;
@@ -127,15 +129,15 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
           ),
         ),
       );
-      if (!mounted || clicks == null) return;
+      if (!mounted || clicks == null) return false;
     }
     String? hasilTeks;
     if (t.isTeks) {
       hasilTeks = await _tanyaTeks(t);
-      if (hasilTeks == null) return;
+      if (hasilTeks == null) return false;
     }
 
-    if (!mounted || session.isExpired || !identical(ref.read(authControllerProvider).session, session)) return;
+    if (!mounted || session.isExpired || !identical(ref.read(authControllerProvider).session, session)) return false;
     setState(() => _mengirim = t.id);
     final result = await ref
         .read(tugasRepositoryProvider)
@@ -143,16 +145,20 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
           t.id,
           hasilTeks: hasilTeks,
           clickCount: clicks,
-        );
-    if (!mounted) return;
-    setState(() => _mengirim = null);
-    if (!identical(ref.read(authControllerProvider).session, session)) return;
+        ).whenComplete(() {
+          if (mounted) setState(() => _mengirim = null);
+        });
+    if (!mounted) return false;
+    if (!identical(ref.read(authControllerProvider).session, session)) return false;
 
-    if (!result.ok) {
+    final receipt = result.data;
+    if (session.isExpired) return false;
+    if (!result.ok || receipt == null || receipt.id <= 0 ||
+        (receipt.karakterId > 0 && receipt.karakterId != t.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(result.error ?? 'Gagal mengirim tugas')),
       );
-      return;
+      return false;
     }
 
     ref.invalidate(tugasHarianProvider);
@@ -161,9 +167,12 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
 
     ref.invalidate(pencapaianPkgProvider);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('"${t.nama}" tercatat. Menunggu verifikasi pamong.')),
+      SnackBar(content: receipt.isVerified && !receipt.verificationReversed && receipt.karakterId == t.id
+          ? const PkgAchievement('Tugas terverifikasi')
+          : Text('"${t.nama}" tercatat. Menunggu verifikasi pamong.')),
     );
     done?.call();
+    return true;
   }
 
   /// Komentar orang tua pada satu pengerjaan.
@@ -282,8 +291,29 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
         },
       ));
     }
+    // Do not celebrate historical records, a date switch or a parent view.
+    ref.listen(tugasHarianProvider, (previous, next) {
+      if (previous == null || previous.isReloading || previous.hasError) return;
+      final before = previous.value;
+      final after = next.asData?.value;
+      if (perjalananSession.actor != AuthActor.siswa || perjalananSession.isExpired ||
+          !identical(ref.read(authControllerProvider).session, perjalananSession) ||
+          before == null || after == null || before.meta.date != after.meta.date ||
+          before.meta.readOnly || after.meta.readOnly) {
+        return;
+      }
+      final pending = {for (final task in before.items)
+        if (task.checklist case final c? when c.id > 0 && !c.isVerified) (task.id, c.id)};
+      for (final task in after.items) {
+        final c = task.checklist;
+        if (c != null && c.isVerified && !c.verificationReversed && pending.contains((task.id, c.id))) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: PkgAchievement('Tugas terverifikasi')));
+          break;
+        }
+      }
+    });
     final harian = ref.watch(tugasHarianProvider);
-    return RefreshIndicator(
+    return PkgRefresh(
       onRefresh: () async {
         try {
           await Future.wait([
@@ -298,11 +328,15 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: pkgPagePadding(MediaQuery.sizeOf(context).width),
         children: [
+          if (perjalananSession.kbmRole == 'siswa') const Card(child: kbmLink),
           if (harian.asData?.value.meta case final summary? when !harian.isLoading)
-            PkgHero(
-              title: '${summary.selesai} dari ${summary.total} tugas diajukan',
-              subtitle: '${summary.sisa} tersisa · ${summary.poinTerkumpul} poin potensi',
-            ),
+            if (isOrtu)
+              PkgHero(
+                title: '${summary.selesai} dari ${summary.total} tugas diajukan',
+                subtitle: '${summary.sisa} tersisa · ${summary.poinTerkumpul} poin potensi',
+              )
+            else
+              StudentSummary(summary: summary),
           const SizedBox(height: 12),
           PkgGrid(maxColumns: 2, minWidth: 340, children: [
             PerjalananPkgCard(key: ObjectKey(perjalananSession), session: perjalananSession),
@@ -372,9 +406,13 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
                         ),
                         Text('${data.items.where((t) => t.checklist?.isVerified == true).length} terverifikasi · ${meta.selesai} diajukan'),
                         const SizedBox(height: 12),
-                        LinearProgressIndicator(
-                          value: meta.progress.clamp(0.0, 1.0), minHeight: 8,
-                          semanticsLabel: 'Progres pengajuan tugas',
+                        TweenAnimationBuilder<double>(
+                          duration: PkgMotion.enabled(context) ? PkgMotion.enter : Duration.zero,
+                          curve: PkgMotion.ease,
+                          tween: Tween(begin: 0.0, end: meta.progress.clamp(0.0, 1.0)),
+                          builder: (_, value, _) => LinearProgressIndicator(
+                            value: value, minHeight: 8, semanticsLabel: 'Progres pengajuan tugas',
+                          ),
                         ),
                         if (meta.maxDate != null && meta.maxDate != meta.date)
                           const Text('Riwayat harian · tugas hanya dapat dikerjakan hari ini.'),
@@ -418,15 +456,16 @@ class _TugasScreenState extends ConsumerState<TugasScreen> {
                 const PkgSectionTitle('Daftar tugas', icon: Icons.checklist),
                 const SizedBox(height: 12),
                 PkgGrid(maxColumns: 2, minWidth: 340, children: [
-                  for (final task in data.items)
-                    _TugasCard(
+                  for (final (index, task) in data.items.indexed)
+                    PkgStagger(index: index, key: ValueKey(task.id),
+                      id: ('task', meta.date, task.id), child: _TugasCard(
                       tugas: task,
                       readOnly: isOrtu || meta.readOnly || (meta.maxDate != null && meta.maxDate != meta.date),
                       isOrtu: isOrtu,
-                      mengirim: _mengirim == task.id,
+                      mengirim: _mengirim != null,
                       onKerjakan: () => _kerjakan(task, meta),
                       onKomentar: () => _komentari(task),
-                    ),
+                    )),
                 ]),
               ],
               ];
@@ -464,7 +503,7 @@ class _TugasCard extends StatelessWidget {
   final bool readOnly;
   final bool isOrtu;
   final bool mengirim;
-  final VoidCallback onKerjakan;
+  final Future<bool> Function() onKerjakan;
   final VoidCallback onKomentar;
 
   @override
@@ -483,7 +522,7 @@ class _TugasCard extends StatelessWidget {
             Row(
               children: [
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 300),
+                  duration: PkgMotion.duration(context),
                   width: 38,
                   height: 38,
                   alignment: Alignment.center,
@@ -594,16 +633,10 @@ class _TugasCard extends StatelessWidget {
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
-                child: FilledButton.icon(
+                child: PkgAsyncButton(
                   onPressed: mengirim ? null : onKerjakan,
-                  icon: mengirim
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Icon(_ikonJenis(tugas.jenisPenyelesaian), size: 18),
-                  label: Text(_labelAksi(tugas)),
+                  icon: _ikonJenis(tugas.jenisPenyelesaian),
+                  label: _labelAksi(tugas),
                 ),
               ),
             ],

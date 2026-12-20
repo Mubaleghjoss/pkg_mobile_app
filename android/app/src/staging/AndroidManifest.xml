@@ -2,12 +2,39 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission tools:node="removeAll" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Replace the entire application: no SDK providers, receivers, services,
-         notification taps, background workers, URI grants or install handlers. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Suppress implicit permissions from legacy transitive manifests. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove" />
+    <!-- Replace rather than merge: only private native plugin infrastructure. -->
     <application tools:node="replace" android:label="PKG STAGING"
         android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:usesCleartextTraffic="false">
-        <activity android:name=".StagingActivity" android:exported="true"
+        <!-- Required by Geolocator's Play Services availability check, not Firebase config. -->
+        <meta-data android:name="com.google.android.gms.version" android:value="@integer/google_play_services_version" />
+        <service android:name="com.baseflow.geolocator.GeolocatorLocationService" android:exported="false" />
+        <service android:name="androidx.camera.core.impl.MetadataHolderService"
+            android:enabled="false" android:exported="false">
+            <meta-data android:name="androidx.camera.core.impl.MetadataHolderService.DEFAULT_CONFIG_PROVIDER"
+                android:value="androidx.camera.camera2.Camera2Config$DefaultProvider" />
+        </service>
+        <provider android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider" android:exported="false" />
+        <!-- ML Kit uses the components SPI, not FirebaseApp or messaging. -->
+        <service android:name="com.google.mlkit.common.internal.MlKitComponentDiscoveryService" android:exported="false">
+            <meta-data android:name="com.google.firebase.components:com.google.mlkit.common.internal.CommonComponentRegistrar"
+                android:value="com.google.firebase.components.ComponentRegistrar" />
+            <meta-data android:name="com.google.firebase.components:com.google.mlkit.vision.common.internal.VisionCommonRegistrar"
+                android:value="com.google.firebase.components.ComponentRegistrar" />
+            <meta-data android:name="com.google.firebase.components:com.google.mlkit.vision.face.internal.FaceRegistrar"
+                android:value="com.google.firebase.components.ComponentRegistrar" />
+            <meta-data android:name="com.google.firebase.components:com.google.mlkit.vision.barcode.internal.BarcodeRegistrar"
+                android:value="com.google.firebase.components.ComponentRegistrar" />
+        </service>
+        <activity android:name="id.pkgenerus.pkgenerus_app.StagingActivity" android:exported="true"
             android:theme="@style/LaunchTheme" android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode">

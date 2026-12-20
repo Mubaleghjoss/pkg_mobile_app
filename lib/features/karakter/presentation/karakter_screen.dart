@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../shared/widgets/animations.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/state_widgets.dart';
 import '../application/karakter_providers.dart';
 import '../data/karakter_luhur.dart';
@@ -17,7 +17,7 @@ class KarakterScreen extends ConsumerWidget {
     final dibaca = ref.watch(bacaProgressProvider);
     final theme = Theme.of(context);
 
-    return RefreshIndicator(
+    return PkgRefresh(
       onRefresh: () async {
         ref.invalidate(karakterListProvider);
         await ref.read(karakterListProvider.future);
@@ -35,7 +35,7 @@ class KarakterScreen extends ConsumerWidget {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              FadeSlideIn(
+              PkgStagger(index: 0, id: 'character-summary',
                 child: Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -44,8 +44,8 @@ class KarakterScreen extends ConsumerWidget {
                       children: [
                         Row(
                           children: [
-                            Icon(Icons.auto_awesome,
-                                color: theme.colorScheme.primary),
+                            PkgProgressRing(value: progress, size: 38,
+                              child: Icon(Icons.auto_awesome, color: theme.colorScheme.primary)),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
@@ -54,9 +54,8 @@ class KarakterScreen extends ConsumerWidget {
                                     ?.copyWith(fontWeight: FontWeight.w700),
                               ),
                             ),
-                            AnimatedCounter(
-                              value: selesai,
-                              suffix: '/${items.length}',
+                            PkgRollingNumber(selesai,
+                              format: (n) => '$n/${items.length}',
                               style: theme.textTheme.titleMedium,
                             ),
                           ],
@@ -70,8 +69,7 @@ class KarakterScreen extends ConsumerWidget {
                                   'praktikkan dalam kehidupan sehari-hari.',
                           style: theme.textTheme.bodySmall,
                         ),
-                        const SizedBox(height: 12),
-                        AnimatedBar(value: progress),
+
                         const SizedBox(height: 10),
                         Align(
                           alignment: Alignment.centerLeft,
@@ -106,9 +104,10 @@ class KarakterScreen extends ConsumerWidget {
                 final sudah = dibaca.contains(k.slug);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-                  child: FadeSlideIn(
-                    index: i,
-                    child: PressableCard(
+                  key: ValueKey(k.slug),
+                  child: PkgStagger(
+                    index: i, id: ('character', k.slug),
+                    child: PkgPress(child: InkWell(
                       onTap: () => context.push('/karakter/${k.slug}'),
                       child: Card(
                         margin: EdgeInsets.zero,
@@ -165,7 +164,7 @@ class KarakterScreen extends ConsumerWidget {
                           ),
                         ),
                       ),
-                    ),
+                    )),
                   ),
                 );
               }),
@@ -187,7 +186,7 @@ class _NomorBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
+      duration: PkgMotion.duration(context),
       width: 42,
       height: 42,
       alignment: Alignment.center,
@@ -199,7 +198,7 @@ class _NomorBadge extends StatelessWidget {
         '$nomor',
         style: TextStyle(
           fontWeight: FontWeight.w700,
-          color: selesai ? Colors.white : scheme.onSurfaceVariant,
+          color: selesai ? scheme.onPrimary : scheme.onSurfaceVariant,
         ),
       ),
     );

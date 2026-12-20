@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../app/providers.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../app/navigation/notification_focus.dart';
 import '../../../core/storage/session_store.dart';
 import '../../../shared/widgets/pkg_ui.dart';
@@ -79,7 +80,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
       label: 'Catatan pamong (opsional)',
       tombol: 'Verifikasi',
     );
-    if (notes == null || !_current(session)) return;
+    if (notes == null || _sibuk || !_current(session)) return;
 
     setState(() => _sibuk = true);
     final r = await ref
@@ -89,13 +90,14 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
     setState(() => _sibuk = false);
     if (!_current(session)) return;
 
-    if (!r.ok) {
+    final updated = r.data?.item;
+    if (!r.ok || updated == null || updated.id != item.id || !updated.isVerified) {
       _pesan(r.error ?? 'Gagal memverifikasi');
       return;
     }
     _dipilih.remove(item.id);
     ref.invalidate(verifikasiListProvider);
-    _pesan('Terverifikasi. +${r.data?.poin ?? 0} poin untuk ${item.siswaNama}');
+    _pesan('Terverifikasi. +${r.data!.poin} poin untuk ${item.siswaNama}', success: true);
     done?.call();
   }
 
@@ -139,7 +141,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
       label: 'Catatan untuk semua (opsional)',
       tombol: 'Verifikasi semua',
     );
-    if (notes == null || !_current(session)) return;
+    if (notes == null || _sibuk || !_current(session)) return;
 
     setState(() => _sibuk = true);
     final r = await ref
@@ -149,7 +151,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
     setState(() => _sibuk = false);
     if (!_current(session)) return;
 
-    if (!r.ok) {
+    if (!r.ok || r.data == null) {
       _pesan(r.error ?? 'Gagal verifikasi massal');
       return;
     }
@@ -158,8 +160,13 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
     ref.invalidate(verifikasiListProvider);
 
     if (hasil.gagal.isEmpty) {
+      if (ids.isEmpty || hasil.berhasil.length != ids.length ||
+          !hasil.berhasil.toSet().containsAll(ids)) {
+        _pesan('Verifikasi belum dapat dikonfirmasi. Periksa antrean.');
+        return;
+      }
       _pesan('${hasil.berhasil.length} tugas diverifikasi '
-          '(+${hasil.totalPoin} poin)');
+          '(+${hasil.totalPoin} poin)', success: true);
       return;
     }
     if (!mounted) return;
@@ -208,10 +215,16 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
     );
   }
 
-  void _pesan(String teks) {
+  void _pesan(String teks, {bool success = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(teks)));
+    if (success) PkgMotion.haptic(context, success: true);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Row(children: [
+      if (success) ...[
+        Icon(Icons.verified, color: Theme.of(context).colorScheme.onInverseSurface),
+        const SizedBox(width: 8),
+      ],
+      Expanded(child: Text(teks)),
+    ])));
   }
 
   @override
@@ -232,7 +245,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
 
     return Stack(
       children: [
-        RefreshIndicator(
+        PkgRefresh(
           onRefresh: () async {
             setState(_dipilih.clear);
             try {
@@ -265,15 +278,21 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
                   _filterChips(status),
                   const SizedBox(height: 8),
                   if (items.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 48),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 48),
                       child: Center(
-                        child: Text('Tidak ada tugas pada filter ini.'),
+                        child: Text(switch (status) {
+                          'verified' => 'Belum ada tugas terverifikasi.',
+                          'unverified' => 'Tidak ada tugas menunggu verifikasi.',
+                          _ => 'Belum ada pengajuan tugas.',
+                        }),
                       ),
                     )
                   else
                     PkgGrid(maxColumns: 2, minWidth: 340, children: [
-                      for (final item in items) _kartu(item),
+                      for (final (index, item) in items.indexed)
+                        PkgStagger(key: ValueKey(item.id), index: index,
+                          id: ('verification', item.id), child: _kartu(item)),
                     ]),
                   if (antrean.page.meta.lastPage > 1 || antrean.page.meta.currentPage > 1)
                     _pager(antrean),
@@ -290,7 +309,7 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
               heroTag: 'fab-verifikasi-massal',
               onPressed: _sibuk ? null : _verifikasiMassal,
               icon: const Icon(Icons.done_all),
-              label: Text('Verifikasi ${_dipilih.length}'),
+              label: PkgSwap(child: Text('Verifikasi ${_dipilih.length}', key: ValueKey(_dipilih.length))),
             ),
           ),
         if (_sibuk)
@@ -338,14 +357,14 @@ class _VerifikasiScreenState extends ConsumerState<VerifikasiScreen> {
       spacing: 8,
       children: opsi
           .map(
-            (o) => ChoiceChip(
+            (o) => PkgPress(child: ChoiceChip(
               label: Text(o.$2),
               selected: status == o.$1,
               onSelected: (_) {
                 setState(_dipilih.clear);
                 ref.read(verifikasiFilterProvider.notifier).set(o.$1);
               },
-            ),
+            )),
           )
           .toList(growable: false),
     );

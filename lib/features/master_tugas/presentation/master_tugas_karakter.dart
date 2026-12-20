@@ -117,24 +117,25 @@ class _EditKarakterLinkState extends ConsumerState<_EditKarakterLink> {
 
   bool get _changed => _link?.id != widget.task.karakterLuhurId;
 
-  Future<void> _save() async {
-    if (_saving || !_changed) return;
+  Future<bool> _save() async {
+    if (_saving || !_changed) return false;
     setState(() {
       _saving = true;
       _error = null;
     });
     final result = await ref.read(masterTugasRepositoryProvider)
         .updateKarakterLink(widget.task.id, _link?.id);
-    if (!mounted) return;
-    if (result.ok) {
+    if (!mounted) return false;
+    if (result.ok && result.data != null) {
       Navigator.of(context).pop(true);
-      return;
+      return true;
     }
     setState(() {
       _saving = false;
       _error = result.fieldErrors?['karakter_luhur_id']?.firstOrNull ??
           result.error ?? 'Gagal menyimpan tautan karakter.';
     });
+    return false;
   }
 
   @override
@@ -168,9 +169,13 @@ class _EditKarakterLinkState extends ConsumerState<_EditKarakterLink> {
                 child: Text(message, style: TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             const SizedBox(height: 12),
-            FilledButton(
+            PkgAsyncButton(
               onPressed: _saving || !_changed ? null : _save,
-              child: Text(_saving ? 'Menyimpan…' : 'Simpan tautan'),
+              label: 'Simpan tautan',
+              onError: (_, _) => setState(() {
+                _saving = false;
+                _error = 'Gagal menyimpan tautan karakter.';
+              }),
             ),
           ],
         ),

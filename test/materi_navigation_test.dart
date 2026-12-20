@@ -11,6 +11,7 @@ import 'package:pkgenerus_app/features/auth/application/auth_controller.dart';
 import 'package:pkgenerus_app/features/materi/data/materi.dart';
 import 'package:pkgenerus_app/features/materi/data/materi_repository.dart';
 import 'package:pkgenerus_app/features/materi/presentation/materi_screen.dart';
+import 'package:pkgenerus_app/features/materi/presentation/materi_detail_screen.dart';
 
 void main() {
   testWidgets('Materi PKG, PPG and legacy routes keep filters independent', (
@@ -25,6 +26,10 @@ void main() {
         GoRoute(
           path: '/belajar',
           builder: (_, _) => const Scaffold(body: LearningHub()),
+        ),
+        GoRoute(
+          path: '/materi/:id',
+          builder: (_, state) => MateriDetailScreen(id: int.parse(state.pathParameters['id']!)),
         ),
         GoRoute(
           path: '/materi',
@@ -63,6 +68,14 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Daftar PKG'), findsOneWidget);
     expect(queries.last.group, 'PKG');
+    await tester.tap(find.text('Daftar PKG'));
+    await tester.pumpAndSettle();
+    expect(find.text('Detail PKG'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    router.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Daftar PKG'), findsOneWidget);
+    expect(tester.takeException(), isNull);
 
     final search = find.byType(TextField);
     await tester.enterText(search, 'akhlak');
@@ -132,6 +145,10 @@ class _TestMateriRepository extends MateriRepository {
   final queries = <({String? group, String? search, int? folderId})>[];
   int folderRequests = 0;
   int lastPageRequested = 0;
+
+  @override
+  Future<ApiResult<Materi>> detail(int id) async =>
+      ApiResult.success(Materi(id: id, judul: 'Detail PKG'));
 
   @override
   Future<ApiResult<List<MateriFolder>>> folders() async {

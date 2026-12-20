@@ -157,6 +157,7 @@ android {
             // APK rilis WAJIB ditandatangani keystore sendiri. Tanpa
             // key.properties build release gagal cepat, bukan diam-diam
             // memakai kunci debug (APK debug tidak boleh dibagikan ke publik).
+            if (staging) applicationIdSuffix = ".staging"
             signingConfig = signingConfigs.getByName("release")
         }
     }

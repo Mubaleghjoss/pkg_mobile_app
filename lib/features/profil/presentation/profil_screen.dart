@@ -6,6 +6,7 @@ import '../../../app/navigation/navigation_policy.dart';
 import '../../../app/theme_controller.dart';
 import '../../../core/api_config.dart';
 import '../../../core/storage/session_store.dart';
+import '../../../shared/motion/motion.dart';
 import '../../../shared/widgets/pkg_logo.dart';
 import '../../../shared/widgets/pkg_ui.dart';
 import '../../auth/application/auth_controller.dart';
@@ -329,6 +330,12 @@ class _ProfileSettings extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isDark = ref.watch(themeModeProvider) == ThemeMode.dark;
+    final motion = ref.watch(motionProvider);
+    const labels = {
+      PkgMotionMode.system: 'Ikuti sistem',
+      PkgMotionMode.reduce: 'Kurangi animasi',
+      PkgMotionMode.off: 'Nonaktif',
+    };
     return _ProfileSection(
       title: 'Pengaturan',
       icon: Icons.settings_outlined,
@@ -341,6 +348,39 @@ class _ProfileSettings extends ConsumerWidget {
           subtitle: Text(isDark ? 'Tema gelap aktif' : 'Tema cerah aktif'),
           value: isDark,
           onChanged: (_) => ref.read(themeModeProvider.notifier).toggle(),
+        ),
+        const Divider(height: 1, indent: 16, endIndent: 16),
+        PkgPress(child: ListTile(
+          leading: const Icon(Icons.animation),
+          title: const Text('Animasi'),
+          subtitle: Text(labels[motion.mode]!),
+          trailing: const Icon(Icons.expand_more),
+          onTap: () async {
+            final choice = await showPkgSheet<PkgMotionMode>(context,
+              builder: (context) => Column(mainAxisSize: MainAxisSize.min, children: [
+                const PkgSectionTitle('Animasi'),
+                for (final option in labels.entries)
+                  ListTile(
+                    title: Text(option.value),
+                    selected: motion.mode == option.key,
+                    trailing: motion.mode == option.key ? const Icon(Icons.check) : null,
+                    onTap: () => Navigator.pop(context, option.key),
+                  ),
+                const Text('Pengaturan aksesibilitas perangkat selalu diutamakan.'),
+              ]),
+            );
+            if (choice == null || !context.mounted) return;
+            await ref.read(motionProvider.notifier).setMode(choice);
+          },
+        )),
+        SwitchListTile(
+          secondary: const Icon(Icons.vibration),
+          title: const Text('Umpan balik getar'),
+          subtitle: const Text('Nonaktif saat animasi dimatikan.'),
+          value: motion.haptics && PkgMotion.modeOf(context) != PkgMotionMode.off,
+          onChanged: PkgMotion.modeOf(context) == PkgMotionMode.off ? null : (enabled) {
+            ref.read(motionProvider.notifier).setHaptics(enabled);
+          },
         ),
         const Divider(height: 1, indent: 16, endIndent: 16),
         ListTile(

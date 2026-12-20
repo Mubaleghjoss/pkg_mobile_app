@@ -24,6 +24,21 @@ class ApiConfig {
         uri.scheme == base.scheme && uri.host == base.host && uri.port == base.port;
   }
 
+  // Validate before any production share-URL rewriting or Dio path joining.
+  static Uri? stagingMediaUri(String raw) {
+    if (!staging || raw.isEmpty || raw.startsWith('//') ||
+        RegExp(r'[\s\\\x00-\x1f]').hasMatch(raw)) {
+      return null;
+    }
+    final parsed = Uri.tryParse(raw);
+    if (parsed == null || parsed.path.isEmpty || parsed.hasFragment ||
+        (parsed.hasScheme && !parsed.hasAuthority)) {
+      return null;
+    }
+    final uri = Uri.parse(stagingOrigin).resolveUri(parsed);
+    return permits(uri) ? uri : null;
+  }
+
   static const usbQa = kDebugMode && bool.fromEnvironment('PKG_USB_QA');
   static const String baseUrl = usbQa ? 'http://127.0.0.1:18760' : String.fromEnvironment(
     'PKG_API_BASE',
@@ -42,6 +57,7 @@ class ApiConfig {
   /// terjangkau perangkat (IP LAN / 10.0.2.2) belum tentu sama dengan yang
   /// dikonfigurasi di server.
   static String webUrl(String path) {
+    if (staging) return stagingMediaUri(path)?.toString() ?? '';
     if (path.startsWith('http://') || path.startsWith('https://')) return path;
     return '$baseUrl/${path.replaceFirst(RegExp(r'^/+'), '')}';
   }
