@@ -61,14 +61,17 @@ class ApiClientFactory {
           final snapshot = await _sessionStore.readSnapshot();
           final expected = options.extra[_expectedSessionKey] as SessionSnapshot?;
           final session = snapshot?.session;
+          final duty = RegExp(r'^/kbm/sessions/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/duty$').hasMatch(options.path) &&
+              (ApiConfig.localQa || ApiConfig.staging);
           final blockedGuru = session != null && session.isGuru &&
               !(options.method == 'GET' && options.path == '/me') &&
               !(options.method == 'POST' && const {'/logout', '/change-password'}.contains(options.path)) &&
               (session.mustChangePassword || !switch (options.method) {
                 'POST' => options.path == '/refresh',
-                'GET' => options.path == '/kbm/schedule' || options.path == '/kbm/reports' ||
+                'GET' => duty || options.path == '/kbm/schedule' || options.path == '/kbm/reports' ||
                     RegExp(r'^/kbm/sessions(?:/[\w-]+(?:/room)?)?$').hasMatch(options.path),
-                'PUT' => RegExp(r'^/kbm/sessions/[\w-]+/(room|journal)$').hasMatch(options.path),
+                'PUT' => (duty && options.data is Map && (options.data as Map).length == 1 &&
+                    const {'in', 'out'}.contains(options.data['action'])) || RegExp(r'^/kbm/sessions/[\w-]+/(room|journal)$').hasMatch(options.path),
                 _ => false,
               });
           if (blockedGuru || (expected != null && !expected.isSameSession(snapshot))) {

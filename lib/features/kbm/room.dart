@@ -33,6 +33,7 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
   }
 
   Future<void> reload({Future<void> Function()? save}) async {
+    if (busy && save != null) return;
     setState(() { busy = true; error = null; });
     String? feedback;
     if (save != null) {
@@ -41,7 +42,7 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
         feedback = 'Tersimpan.';
       } catch (e) {
         feedback = e is KbmError && e.status == 409
-            ? 'Sesi belum dibuka atau presensi sudah ada. Periksa data terbaru.'
+            ? 'Sesi belum dibuka atau data berubah. Periksa catatan terbaru.'
             : 'Belum dapat dipastikan tersimpan. Periksa data sebelum mengulang.';
       }
     }
@@ -101,6 +102,13 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
           Padding(padding: const EdgeInsets.all(8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text('${_positions[target['pos']]} • ${target['title']}'),
             Text(r['rating'] == null ? 'Belum dinilai' : 'Nilai sesi ini: ${r['rating']}/5'),
+            if (operationsEnabled && r['tasks'] is List) ...[
+              ..._evidence(r, act: writable && r['assessment'] is String ? (task) => reload(save: () =>
+                widget.api.evidence(id, s['student'], r['target'], assessment:r['assessment'], task:task)) : null),
+              if (writable) _Rubric(title:'$name • ${target['title']}', submit:(values) => reload(save: () =>
+                widget.api.evidence(id, s['student'], r['target'], rubric:values))),
+              if (writable && r['rating'] != null) const Text('Mengubah atau menghapus nilai mengganti daftar tugas.'),
+            ],
             if (writable) _Choice(key: ValueKey('$generation-${s['student']}-${r['target']}'),
               title: '$name • ${target['title']}',
               options: ['1', '2', '3', '4', '5', if (r['rating'] != null) 'Hapus'],

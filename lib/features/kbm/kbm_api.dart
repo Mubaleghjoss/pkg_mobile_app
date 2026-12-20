@@ -1,8 +1,12 @@
 import 'package:dio/dio.dart';
 
+import '../../core/api_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/storage/session_store.dart';
 
+part 'operations_api.dart';
+
+const operationsEnabled = ApiConfig.staging || ApiConfig.localQa;
 typedef Json = Map<String, dynamic>;
 const grades = ['smp_7', 'smp_8', 'smp_9', 'sma_10', 'sma_11', 'sma_12'];
 const journalFields = {
@@ -73,7 +77,7 @@ class KbmApi {
     if (day.year != 2027 || !const {'day','week','month','semester','year'}.contains(period) ||
         (student != null && !RegExp(r'^[a-f0-9]{64}$').hasMatch(student)) ||
         (grade != null && !grades.contains(grade)) ||
-        (parent && (student != null || grade != null))) {
+        ((parent || owner.kbmRole == 'siswa') && (student != null || grade != null))) {
       throw const KbmError('Periksa pilihan laporan.');
     }
     final data = await _call('reports', query: {
@@ -85,7 +89,16 @@ class KbmApi {
         (student != null && (roster.length != 1 || roster.single['student'] != student))) {
       throw const KbmError('Cakupan laporan tidak sesuai.');
     }
-    return data;
+    final scoped = {...data}..remove('rapor');
+    if (operationsEnabled && period == 'semester' && roster.length == 1 && data.containsKey('rapor') &&
+        (parent || const {'admin','siswa'}.contains(owner.kbmRole))) {
+      final card = data['rapor'];
+      if (card == null || _validCard(card, day, roster.single['student'], owner.kbmRole == 'admin') &&
+          card['summary']['from'] == data['from'] && card['summary']['to'] == data['to']) {
+        scoped['rapor'] = card;
+      }
+    }
+    return scoped;
   }
 
   Future<Json> report(String id) async => await _call(
@@ -132,7 +145,18 @@ class KbmApi {
   }
 
   Future<List<Json>> catalog() async => rows(await _call('catalog'));
-  Future<Json> generate(Json plan) async => await _call('drafts', method: 'POST', body: plan) as Json;
+  Future<Json> generate(Json plan) async {
+    final capacity = plan['capacity'];
+    if (capacity != null && (!operationsEnabled || capacity is! int || capacity < 1 || capacity > 1000)) {
+      throw const KbmError('Kapasitas harus 1–1.000 siswa.');
+    }
+    final result = await _call('drafts', method: 'POST', body: plan) as Json;
+    if (capacity != null && (result['capacity'] != capacity ||
+        rows(result['sessions']).any((s) => s['headcount'] is! int))) {
+      throw const KbmError('Kapasitas belum diperiksa server. Jangan terbitkan draf ini.');
+    }
+    return result;
+  }
   Future<Json> reopen(String id) async {
     if (!RegExp(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$').hasMatch(id)) {
       throw const KbmError('Masukkan UUID draf yang lengkap.');

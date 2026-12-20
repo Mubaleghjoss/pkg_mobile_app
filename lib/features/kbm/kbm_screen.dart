@@ -12,6 +12,8 @@ import 'kbm_api.dart';
 
 part 'planning.dart';
 part 'room.dart';
+part 'duty.dart';
+part 'evidence.dart';
 part 'reports.dart';
 part 'group_rules.dart';
 
@@ -201,6 +203,9 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
                   autocorrect: false, decoration: InputDecoration(labelText: const ['Password lama', 'Password baru', 'Ulangi password baru'][i]))),
               FilledButton(onPressed: busy ? null : change, child: const Text('Ganti password')),
             ] else if (detail != null) ...[
+              if (operationsEnabled && _items(detail!['positions']).isNotEmpty &&
+                  const {'guru','admin'}.contains(owner.kbmRole))
+                _Duty(key: ObjectKey(detail), api: api, lesson: detail!, refresh: back),
               if (_items(detail!['positions']).isNotEmpty)
                 _Room(key: ValueKey('room-${detail!['id']}'), api: api, lesson: detail!)
               else _Lesson(detail!),

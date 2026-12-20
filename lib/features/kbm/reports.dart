@@ -35,7 +35,9 @@ class _ReportsState extends State<_Reports> {
   String period = 'month';
   String? student, error;
   Json? data;
-  bool busy = false;
+  bool busy = false, reviewed = false;
+  String? notice;
+  int generation = 0;
 
   @override
   void initState() {
@@ -43,16 +45,27 @@ class _ReportsState extends State<_Reports> {
     load();
   }
 
-  Future<void> load({String? learner}) async {
+  Future<void> load({String? learner, Future<void> Function()? change}) async {
     if (busy) return;
     setState(() {
       busy = true;
+      generation++;
+      reviewed = false;
+      notice = null;
       data = null;
       error = null;
       student = learner;
     });
     try {
-      data = await widget.api.reports(period, day, student: learner);
+      if (change != null) {
+        try {
+          await change();
+        } catch (e) {
+          notice = e is KbmError && e.status == 409 ? 'Rapor berubah atau terkunci. Periksa hasil dan susun ulang bila perlu.' :
+              'Status belum pasti. Periksa rapor terbaru sebelum mengulang.';
+        }
+      }
+      if (mounted) data = await widget.api.reports(period, day, student: learner);
     } catch (e) {
       error = kbmMessage(e);
     } finally {
@@ -86,6 +99,45 @@ class _ReportsState extends State<_Reports> {
   String suggestions(Json m) => 'Remedial ${m['remedial']} • Giliran ${m['rotation']} • '
       'Murojaah jatuh tempo ${m['murojaah']} • Terlambat ${m['overdue']}';
 
+  Widget competency(Json d) => Card(child: ListTile(
+    title: Text('${d['title']} • ${_positions[d['pos']]}'),
+    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children:[
+      Text('${d['first']} – ${d['last']}\n'
+          '${d['rating'] == null ? 'Belum dinilai' : 'Nilai ${d['rating']}/5'}'
+          '${d['rated'] == null ? '' : ' • ${d['rating'] == null ? 'dihapus ' : ''}${d['rated']}'}\n'
+          'Saran: ${actions[d['action']]} • ${d['due']}${d['overdue'] == true ? ' • Terlambat' : ''}'),
+      if (operationsEnabled) ..._evidence(d),
+    ])));
+
+  List<Widget> semester(Json result, Json learner) {
+    final card = result['rapor'];
+    final snapshot = card?['summary'];
+    final admin = widget.api.owner.kbmRole == 'admin';
+    final verified = card?['status'] == 'verified';
+    final key = learner['student'];
+    void save({String? id}) => load(learner:key, change:() => widget.api.rapor(day, key, draftId:id, reviewed:id != null));
+    return [
+      if (snapshot != null) ExpansionTile(title:Text(verified ? 'Rapor terverifikasi' : 'Tinjau draf rapor'),
+        subtitle:Text(verified ? 'Salinan tetap • bisa berbeda dari hasil terkini' : 'Belum terlihat oleh siswa dan orang tua'),
+        children:[
+          Text('${snapshot['student']['name']} • ${_grade(snapshot['student']['grade'])}\n${snapshot['from']} – ${snapshot['to']}'),
+          Text(scores(snapshot['student'])), Text(suggestions(snapshot['student'])),
+          for (final d in _items(snapshot['details'])) competency(d),
+          if (admin && !verified) ...[
+            const _Warning('Permanen: rapor tidak bisa diubah atau dibuka kembali, meski semester belum selesai atau nilai belum lengkap.'),
+            CheckboxListTile(value:reviewed, onChanged:(v) => setState(() => reviewed = v!),
+              title:const Text('Saya sudah memeriksa siswa, semester, kelengkapan nilai dan tugas.')),
+            FilledButton(onPressed:reviewed && !busy ? () => save(id:card['id']) : null,
+              child:const Text('Konfirmasi & kunci permanen')),
+          ],
+        ])
+      else Text(result.containsKey('rapor') ? 'Belum ada rapor terverifikasi.' : 'Rapor semester belum tersedia.'),
+      if (admin && !verified && result.containsKey('rapor') && _items(result['details']).isNotEmpty)
+        OutlinedButton(onPressed:busy ? null : () => save(), child:Text(card == null ? 'Buat draf rapor' : 'Ganti draf dengan hasil terkini')),
+      const PkgSectionTitle('Hasil terkini • bukan rapor tetap'),
+    ];
+  }
+
   List<Widget> summary(Json result) {
     final m = result['metrics'] as Json;
     final roster = _items(result['students']);
@@ -96,6 +148,8 @@ class _ReportsState extends State<_Reports> {
       Text('${result['from']} – ${result['to']} • WIB'),
       if (roster.length == 1) PkgSectionTitle('${roster.single['name']} • ${_grade(roster.single['grade'])}'),
       if (groups.isEmpty && roster.isEmpty) const Text('Belum ada data untuk periode ini.'),
+      if (operationsEnabled && period == 'semester' && roster.length == 1 &&
+          (widget.api.parent || const {'admin','siswa'}.contains(widget.api.owner.kbmRole))) ...semester(result, roster.single),
       Card(child: ListTile(title: Text(teaching(m)), subtitle: Text(scores(m)))),
       Text('Saran per ${result['as_of']} • bukan ketetapan'),
       Text(suggestions(m)),
@@ -109,12 +163,7 @@ class _ReportsState extends State<_Reports> {
       if (roster.length == 1) ...[
         const PkgSectionTitle('Kompetensi & tindak lanjut'),
         if (details.isEmpty) const Text('Belum ada kompetensi dari sesi selesai.'),
-        for (final d in details) Card(child: ListTile(
-          title: Text('${d['title']} • ${_positions[d['pos']]}'),
-          subtitle: Text('${d['first']} – ${d['last']}\n'
-              '${d['rating'] == null ? 'Belum dinilai' : 'Nilai ${d['rating']}/5'}'
-              '${d['rated'] == null ? '' : ' • ${d['rating'] == null ? 'dihapus ' : ''}${d['rated']}'}\n'
-              '${actions[d['action']]} • ${d['due']}${d['overdue'] == true ? ' • Terlambat' : ''}'))),
+        for (final d in details) competency(d),
       ],
       if (groups.isNotEmpty) ExpansionTile(title: const Text('Kelas, rombel & pos'), children: [
         for (final g in _items(result['grades'])) ListTile(title: Text(_grade(g['grade'])),
@@ -124,7 +173,8 @@ class _ReportsState extends State<_Reports> {
       ]),
       if (duties.isNotEmpty && const {'admin','guru'}.contains(widget.api.owner.kbmRole))
         ExpansionTile(title: const Text('Penugasan • bukan presensi'), children: [
-          for (final d in duties) ListTile(title: Text('${d['name'] ?? 'Guru'} • ${number(d['hours'])} jam')),
+          for (final d in duties) ListTile(title: Text('${d['name'] ?? 'Guru'} • Jadwal ${number(d['hours'])} jam'),
+            subtitle:operationsEnabled && d['actual_seconds'] is int ? Text('Tugas selesai: ${number(d['actual_seconds']/3600)} jam • termasuk waktu lewat jadwal') : null),
         ]),
       if (roster.length > 1) ...[
         const PkgSectionTitle('Pilih siswa'),
@@ -137,7 +187,7 @@ class _ReportsState extends State<_Reports> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (_, size) => ListView(
-    key: ValueKey(student), padding: pkgPagePadding(size.maxWidth, maxWidth: 760), children: [
+    key: ValueKey(generation), padding: pkgPagePadding(size.maxWidth, maxWidth: 760), children: [
       Wrap(spacing: 6, children: [for (final p in periods.entries) ChoiceChip(label: Text(p.value),
         selected: period == p.key, onSelected: busy ? null : (_) {
           if (period == p.key) return;
@@ -150,6 +200,7 @@ class _ReportsState extends State<_Reports> {
       ]),
       if (student != null) OutlinedButton(onPressed: busy ? null : () => load(), child: const Text('Kembali ke daftar siswa')),
       if (busy) const LinearProgressIndicator(),
+      if (notice != null) _Warning(notice!),
       if (error != null) _Warning(error!),
       if (data != null) ...summary(data!),
     ],

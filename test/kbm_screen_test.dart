@@ -33,13 +33,26 @@ void main() {
     await store.write(user);
     sent = [];
     final dio = ApiClientFactory(sessionStore: store).dio;
+    bool entered = false;
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
       sent.add(o);
       const score = {'possible':2, 'assessed':1, 'coverage':0.5, 'mastery_mean':2, 'rotation':1,
         'remedial':1, 'murojaah':0, 'overdue':1};
-      final single = role == 'ortu' || o.queryParameters['student'] != null;
+      final single = role == 'ortu' || role == 'siswa' || o.queryParameters['student'] != null;
+      if (o.path.endsWith('/duty') && o.method == 'PUT') entered = true;
+      final semester = o.queryParameters['period'] == 'semester';
+      final lateTerm = semester && DateTime.parse(o.queryParameters['date']).month > 6;
+      final from = lateTerm ? '2027-07-01' : '2027-01-01';
+      final to = lateTerm ? '2027-12-31' : semester ? '2027-06-30' : '2027-01-31';
       final data = switch (o.path) {
-        '/kbm/reports' => <String,dynamic>{'from':'2027-01-01','to':'2027-01-31','as_of':'2027-01-11','unmapped':0,
+        '/kbm/sessions/$id/duty' => <String,dynamic>{'records':[if (entered) <String,dynamic>{'teacher':'d'*64,'in':'19:30','out':null}],
+          if (role == 'admin') 'choices':[]},
+        '/kbm/reports' => <String,dynamic>{'from':from,'to':to,'as_of':'2027-01-11','unmapped':0,
+          if (semester && single) 'rapor':<String,dynamic>{'id':id,'status':role == 'admin' ? 'draft' : 'verified',
+            'summary':<String,dynamic>{'from':from,'to':to,
+              'student':<String,dynamic>{...score,'student':'a'*64,'name':'Ayu','grade':'smp_7'},
+              'details':[<String,dynamic>{'title':'Nilai tetap','pos':'quran','rating':4,'action':'murojaah','due':'2027-01-15',
+                'tasks':[<String,dynamic>{'id':id,'kind':'hafalan_7','due':'2027-01-08','done':true}]}]}},
           'metrics':{...score,'planned_grade_minutes':30,'reported_grade_minutes':30,'delivered_grade_minutes':0},
           'students':[for (final name in ['Ayu', if (!single) 'Dwi'])
             <String,dynamic>{...score,'student':(name == 'Ayu' ? 'a' : 'b') * 64,'name':name,'grade':'smp_7'}],
@@ -139,9 +152,53 @@ void main() {
       if (role != 'siswa') await tap(tester, find.textContaining('Ayu'));
       expect(find.text('Nilai sesi ini: 3/5'), findsOneWidget);
       expect(find.text('Hapus'), findsNothing);
-      expect(sent.last.path, '/kbm/sessions/$id/progress');
+      expect(sent.map((o) => o.path), contains('/kbm/sessions/$id/progress'));
+      expect(sent.where((o) => o.path.endsWith('/duty')), hasLength(role == 'admin' ? 1 : 0));
+      expect(sent.every((o) => o.method == 'GET'), isTrue);
     });
   }
+
+  testWidgets('Guru punch refreshes state without showing keys', (tester) async {
+    await mount(tester,'guru',linked:true);
+    await tap(tester,find.textContaining('Pengajar'));
+    await tap(tester,find.text('Masuk tugas'));
+    expect(sent.where((o) => o.method == 'PUT').single.data, {'action':'in'});
+    expect(sent.last.method,'GET');
+    expect(find.text('Keluar tugas'),findsOneWidget);
+    expect(find.textContaining('d'*64),findsNothing);
+  });
+
+  for (final role in ['siswa','ortu']) {
+    testWidgets('$role sees verified snapshot separately from live data', (tester) async {
+      await mount(tester,role);
+      if (role == 'siswa') await tap(tester,find.text('Laporan KBM'));
+      await tap(tester,find.text('Semester'));
+      await tap(tester,find.text('Rapor terverifikasi'));
+      expect(find.textContaining('Nilai tetap'),findsOneWidget);
+      expect(find.textContaining('Tugas: Hafalan 7 hari'),findsOneWidget);
+      expect(find.textContaining('Hasil terkini'),findsOneWidget);
+      expect(find.textContaining(id),findsNothing);
+      expect(find.textContaining('Konfirmasi'),findsNothing);
+      expect(sent.last.queryParameters.containsKey('student'),isFalse);
+    });
+  }
+
+  testWidgets('Admin must review before permanent verification; failed response reloads once', (tester) async {
+    await mount(tester,'admin');
+    await tap(tester,find.text('Laporan KBM'));
+    await tap(tester,find.text('Semester'));
+    await tester.scrollUntilVisible(find.textContaining('Ayu'),150);
+    await tap(tester,find.textContaining('Ayu'));
+    await tap(tester,find.text('Tinjau draf rapor'));
+    final confirm = find.widgetWithText(FilledButton,'Konfirmasi & kunci permanen');
+    expect(tester.widget<FilledButton>(confirm).onPressed,isNull);
+    expect(find.textContaining('Permanen:'),findsOneWidget);
+    await tap(tester,find.byType(Checkbox));
+    await tap(tester,confirm);
+    expect(sent.where((o) => o.method == 'POST').single.data['id'],id);
+    expect(sent.last.path,'/kbm/reports');
+    expect(find.textContaining('Status belum pasti'),findsOneWidget);
+  });
 
   testWidgets('locked Guru sees only password and logout', (tester) async {
     await mount(tester, 'guru', locked: true);

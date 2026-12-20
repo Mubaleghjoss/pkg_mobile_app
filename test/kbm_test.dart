@@ -133,6 +133,85 @@ void main() {
     });
   }
 
+  const lesson = '12345678-1234-1234-1234-123456789012';
+  const other = '22345678-1234-1234-1234-123456789012';
+  final day = DateTime(2027, 1, 4);
+  final student = 'a' * 64, target = 'b' * 64, assessment = 'c' * 64;
+  final summary = <String,dynamic>{'from':'2027-01-01','to':'2027-06-30',
+    'student':<String,dynamic>{'student':student,'name':'Ayu','grade':'smp_7'},
+    'details':[<String,dynamic>{'title':'Mad'}]};
+  final draftCard = <String,dynamic>{'id':lesson,'status':'draft','summary':summary};
+
+  for (final role in ['siswa','ortu','teacher','guru']) {
+    test('$role cannot access drafts, wrong student or admin actions', () async {
+      final user = account(role);
+      await store.write(user);
+      final api = KbmApi(dio,store,user);
+      await expectLater(api.rapor(day, student), throwsA(isA<KbmError>()));
+      await expectLater(api.replaceMain(lesson,target,assessment,'Sakit'), throwsA(isA<KbmError>()));
+      if (role != 'guru') {
+        await expectLater(api.duty(lesson), throwsA(isA<KbmError>()));
+        await expectLater(api.evidence(lesson,student,target,assessment:assessment), throwsA(isA<KbmError>()));
+      }
+      expect(sent,isEmpty);
+      final data = <String,dynamic>{...summary, 'students':[summary['student']], 'rapor':draftCard};
+      response = {'role':role,'data':data};
+      expect((await api.reports('semester',day))['rapor'],isNull);
+      data['rapor'] = {...draftCard,'status':'verified'};
+      expect((await api.reports('semester',day))['rapor'] != null, role == 'siswa' || role == 'ortu');
+      data['students'] = [<String,dynamic>{'student':target}];
+      expect((await api.reports('semester',day))['rapor'],isNull);
+    });
+  }
+
+  test('Guru duty allowlist, rubric and scoped followups', () async {
+    final user = account('guru');
+    await store.write(user);
+    final api = KbmApi(dio,store,user);
+    final path = '/kbm/sessions/$lesson/duty';
+    await expectLater(dio.put<dynamic>(path,data:{'action':'cover'}),throwsA(isA<DioException>()));
+    await expectLater(dio.get<dynamic>('$path/extra'),throwsA(isA<DioException>()));
+    await expectLater(dio.post<dynamic>(path),throwsA(isA<DioException>()));
+    expect(sent,isEmpty);
+    response = {'data':{'records':[]}};
+    await api.duty(lesson);
+    for (final finish in [false,true]) {
+      response = {'data':{'records':[{'in':'19:35','out':finish ? '20:00' : null}]}};
+      await api.punch(lesson,finish:finish);
+      expect(sent.last.data,{'action':finish ? 'out' : 'in'});
+    }
+    expect(() => rubricScore({'accuracy':5}),throwsA(isA<KbmError>()));
+    await api.evidence(lesson,student,target,rubric:{'accuracy':4,'fluency':3,'independence':4});
+    expect(sent.last.data['rating'],4);
+    await api.evidence(lesson,student,target,assessment:assessment);
+    expect(sent.last.data['action'],'remedial');
+    await api.evidence(lesson,student,target,assessment:assessment,task:other);
+    expect(sent.last.data,{'action':'complete','student':student,'target':target,'assessment':assessment,'task':other});
+  });
+
+  test('Admin requires reviewed draft, checked capacity and expected mains', () async {
+    final user = account('admin');
+    await store.write(user);
+    final api = KbmApi(dio,store,user);
+    await expectLater(api.rapor(day,student,draftId:lesson),throwsA(isA<KbmError>()));
+    await expectLater(api.generate({'capacity':1001}),throwsA(isA<KbmError>()));
+    await expectLater(api.punch(lesson,finish:false),throwsA(isA<KbmError>()));
+    expect(sent,isEmpty);
+    response = {'data':draftCard};
+    await api.rapor(day,student);
+    expect(sent.single.data['action'],'draft');
+    response = {'data':{...draftCard,'status':'verified'}};
+    await api.rapor(day,student,draftId:lesson,reviewed:true);
+    expect(sent.last.data,{'student':student,'date':'2027-01-04','action':'verify','id':lesson});
+    for (final swap in [false,true]) {
+      final action = swap ? 'swap' : 'cover';
+      response = {'data':{'action':action}};
+      await api.replaceMain(lesson,target,assessment,' Sakit ', swapWith:swap ? other : null);
+      expect(sent.last.data,{'main':target,'teacher':assessment,'action':action,'reason':'Sakit',if(swap)'swap_with':other});
+    }
+    await expectLater(api.generate({'capacity':20}),throwsA(isA<KbmError>()));
+  });
+
   test('semester plan keeps ordered IDs, UUID reopen, gaps and double publication guards', () async {
     final user = account('admin');
     await store.write(user);

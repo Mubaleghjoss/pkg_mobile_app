@@ -11,6 +11,8 @@ class _Planning extends StatefulWidget {
 class _PlanningState extends State<_Planning> {
   int step = 0, semester = 2;
   String grade = grades.first;
+  String capacity = '';
+  bool get validCapacity => capacity.isEmpty || (int.tryParse(capacity) ?? 0) >= 1 && (int.tryParse(capacity) ?? 0) <= 1000;
   TimeOfDay? start;
   final excluded = <String>{};
   final groups = <String, String>{};
@@ -105,6 +107,7 @@ class _PlanningState extends State<_Planning> {
     final result = reopen ? await widget.api.reopen(uuid.text.trim()) : await widget.api.generate({
       'semester': semester, 'start_time': time, 'excluded_dates': excluded.toList()..sort(),
       'minutes': minutes,
+      if (operationsEnabled && capacity.isNotEmpty) 'capacity': int.parse(capacity),
       if (groups.isNotEmpty) 'groups': groups,
       'overrides': [for (final item in overrides.entries) {'date': item.key, 'minutes': item.value}],
       if (mapping.isNotEmpty) 'material_pos': {
@@ -118,6 +121,7 @@ class _PlanningState extends State<_Planning> {
     uuid.text = result['id'];
     if (reopen) {
       semester = result['semester'];
+      capacity = result['capacity']?.toString() ?? '';
       final parts = (result['start_time'] as String).split(':');
       start = TimeOfDay(hour: int.parse(parts.first), minute: int.parse(parts[1]));
       excluded..clear()..addAll(List<String>.from(result['excluded_dates']));
@@ -219,12 +223,16 @@ class _PlanningState extends State<_Planning> {
         TextButton(onPressed: busy ? null : () => setState(() => overrides.remove(item.key)), child: const Text('Gunakan durasi biasa'))]),
     TextButton(onPressed: busy || !ready ? null : addOverride, child: const Text('Atur durasi tanggal tertentu')),
     if (!ready) const _Warning('Periksa durasi tiap tanggal.'),
+    if (operationsEnabled) ExpansionTile(title: Text('Kapasitas per rombel${capacity.isEmpty ? ' (opsional)' : ': $capacity'}'),
+      children: [TextFormField(initialValue:capacity, enabled:!busy, keyboardType:TextInputType.number,
+        decoration:InputDecoration(labelText:'Batas siswa • kosongkan jika tidak dibatasi', errorText:validCapacity ? null : 'Isi 1–1.000'),
+        onChanged:(v) => setState(() => capacity = v.trim()))]),
     _GroupRules(key: ValueKey(semester), plan: this),
     const Text('Ganti semester menghapus aturan, tanggal khusus, libur dan materi.'),
     Wrap(spacing: 6, children: [for (final day in excluded.toList()..sort()) InputChip(
       label: Text(_date(day)), onDeleted: busy ? null : () => setState(() => excluded.remove(day)))]),
     OutlinedButton.icon(onPressed: busy ? null : holiday, icon: const Icon(Icons.event_busy), label: const Text('Tambah libur')),
-    FilledButton(onPressed: busy || start == null || !ready ? null : materials, child: const Text('Pilih materi PPG')),
+    FilledButton(onPressed: busy || start == null || !ready || !validCapacity ? null : materials, child: const Text('Pilih materi PPG')),
     const Divider(height: 32),
     TextField(controller: uuid, enabled: !busy, decoration: const InputDecoration(labelText: 'UUID draf tersimpan')),
     TextButton(onPressed: busy ? null : () => preview(reopen: true), child: const Text('Buka kembali draf')),
@@ -288,8 +296,13 @@ class _PlanningState extends State<_Planning> {
             child: const Text('Kembali ke pengaturan • tanpa kunci')),
       ],
       const PkgSectionTitle('Penugasan & target'),
-      for (final lesson in sessions) _Lesson(lesson, key: lesson['slot'] == null ? null : ValueKey(lesson['slot']),
+      for (final lesson in sessions) ...[
+        if (operationsEnabled && lesson['headcount'] is int) Text('Siswa aktif: ${lesson['headcount']}/${data['capacity']}'),
+        if (operationsEnabled && lesson['merge_with'] is String)
+          Text('Saran: gabung dengan ${_grade(lesson['merge_with'])}. Ubah rombel dan buat draf baru; tidak otomatis.'),
+        _Lesson(lesson, key: lesson['slot'] == null ? null : ValueKey(lesson['slot']),
         controls: !published && !attempted && lesson['editable'] == true && lesson['slot'] != null ? Builder(builder: (_) => edits(lesson, dates)) : null),
+      ],
       if (KbmApi.complete(data) && !attempted) ...[
         CheckboxListTile(value: reviewed, onChanged: busy ? null : (v) => setState(() => reviewed = v!),
             title: const Text('Saya sudah memeriksa semua tanggal, libur, ketersediaan guru, dan target per kelas.')),
