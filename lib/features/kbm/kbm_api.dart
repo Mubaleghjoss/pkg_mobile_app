@@ -36,7 +36,7 @@ class KbmApi {
     final snapshot = await store.readSnapshot();
     if (snapshot == null || !identical(snapshot.session, owner) || owner.isExpired ||
         owner.kbmRole == null || (owner.isGuru && owner.mustChangePassword) ||
-        (!path.startsWith('sessions') && owner.kbmRole != 'admin')) {
+        (path != 'schedule' && !path.startsWith('sessions') && owner.kbmRole != 'admin')) {
       throw const KbmError('Sesi tidak sesuai. Silakan masuk kembali.');
     }
     final response = await dio.request<dynamic>('/kbm/$path', data: body,
@@ -62,6 +62,31 @@ class KbmApi {
   }
 
   Future<List<Json>> sessions(String month) async => rows(await _call('sessions', month: month));
+  Future<List<Json>> schedule(String month) async => rows(await _call('schedule', month: month));
+
+  Future<Json> report(String id) async => await _call(
+      'sessions/${Uri.encodeComponent(id)}/${owner.isGuru ? 'room' : 'progress'}') as Json;
+
+  Future<void> _record(String id, Json action) async {
+    if (!owner.isGuru) throw const KbmError('Hanya untuk guru yang bertugas.');
+    await _call('sessions/${Uri.encodeComponent(id)}/room', method: 'PUT', body: action);
+  }
+
+  Future<void> deliver(String id, String grade, String pos, int percent, String notes, String handover) =>
+      _record(id, {'action': 'delivery', 'grade': grade, 'pos': pos, 'percent': percent,
+        'notes': notes.trim(), 'handover': handover.trim()});
+
+  Future<void> attend(String id, String student, String status) =>
+      _record(id, {'action': 'presence', 'student': student, 'status': status});
+
+  Future<void> assess(String id, String student, String target, int? rating, {required bool verified}) async {
+    if (!verified || (rating != null && (rating < 1 || rating > 5))) {
+      throw const KbmError('Konfirmasi nilai 1–5 atau penghapusan.');
+    }
+    await _record(id, {'action': 'assessment', 'student': student, 'target': target,
+      'verified': true, 'rating': rating});
+  }
+
   Future<Json> detail(String id) async => await _call('sessions/${Uri.encodeComponent(id)}') as Json;
   Future<Json> save(Json session, Json fields) async {
     if (session['can_submit'] != true) throw const KbmError('Jurnal belum dibuka.');

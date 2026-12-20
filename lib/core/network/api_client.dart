@@ -62,9 +62,15 @@ class ApiClientFactory {
           final expected = options.extra[_expectedSessionKey] as SessionSnapshot?;
           final session = snapshot?.session;
           final blockedGuru = session != null && session.isGuru &&
-              !const {'/me', '/logout', '/change-password'}.contains(options.path) &&
-              (session.mustChangePassword || (options.path != '/refresh' &&
-                  !options.path.startsWith('/kbm/sessions')));
+              !(options.method == 'GET' && options.path == '/me') &&
+              !(options.method == 'POST' && const {'/logout', '/change-password'}.contains(options.path)) &&
+              (session.mustChangePassword || !switch (options.method) {
+                'POST' => options.path == '/refresh',
+                'GET' => options.path == '/kbm/schedule' ||
+                    RegExp(r'^/kbm/sessions(?:/[\w-]+(?:/room)?)?$').hasMatch(options.path),
+                'PUT' => RegExp(r'^/kbm/sessions/[\w-]+/(room|journal)$').hasMatch(options.path),
+                _ => false,
+              });
           if (blockedGuru || (expected != null && !expected.isSameSession(snapshot))) {
             handler.reject(DioException.requestCancelled(
               requestOptions: options,

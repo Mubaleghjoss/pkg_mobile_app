@@ -20,8 +20,11 @@ void main() {
   const lesson = {'id': id, 'date': '2027-01-01', 'semester': 2, 'start_time': '19:30',
     'end_time': '21:00', 'teacher': 'Pengajar', 'rombel': 'smp', 'targets': [], 'can_submit': true};
   late List<RequestOptions> sent;
-  Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false}) async {
-    final row = <String, dynamic>{...lesson, if (preplan) 'can_submit': false};
+  Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false}) async {
+    const target = {'grade': 'smp_7', 'pos': 'quran', 'key': 'k', 'title': 'Mad'};
+    final row = <String, dynamic>{...lesson, if (preplan) 'can_submit': false,
+      if (linked) ...{'targets': [target], 'positions': [for (final p in ['quran','hadits','other'])
+        {'pos': p, 'minutes': 30, 'review_grades': p == 'quran' ? [] : ['smp_7']} ]}};
     final user = AuthSession(token: 'test', expiresAt: null, username: 'user', role: role,
         actor: AuthActor.parse(role), permissions: const [], mustChangePassword: locked);
     final store = MemorySessionStore();
@@ -31,7 +34,11 @@ void main() {
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
       sent.add(o);
       final data = switch (o.path) {
-        '/kbm/sessions' => [row],
+        '/kbm/sessions' || '/kbm/schedule' => [row],
+        '/kbm/sessions/$id/room' || '/kbm/sessions/$id/progress' => <String,dynamic>{
+          'can_write': true, 'targets': [target], 'students': [<String,dynamic>{'student': 's', 'name': 'Ayu',
+            'grade': 'smp_7', 'ratings': [<String,dynamic>{'target': 'k', 'rating': 3}]}],
+        },
         '/kbm/sessions/$id' => row,
         '/kbm/drafts/$id' => {'id': id, 'status': 'draft', 'publishable': true, 'semester': 2,
           'start_time': '19:30', 'excluded_dates': [], 'sessions': [lesson], 'gaps': []},
@@ -52,6 +59,39 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(finder);
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('shared calendar never opens a room', (tester) async {
+    await mount(tester, 'guru', linked: true);
+    await tap(tester, find.text('Semua jadwal'));
+    await tap(tester, find.textContaining('Pengajar'));
+    expect(sent.map((o) => o.path), ['/kbm/sessions', '/kbm/schedule']);
+  });
+
+  testWidgets('Guru selects one fresh rating then verifies and refreshes', (tester) async {
+    await mount(tester, 'guru', linked: true);
+    await tap(tester, find.textContaining('Pengajar'));
+    expect(find.textContaining('20:30–21:00 WIB'), findsOneWidget);
+    await tap(tester, find.textContaining('Ayu'));
+    expect(find.text('Verifikasi & simpan'), findsNothing);
+    await tap(tester, find.text('4'));
+    expect(sent.every((o) => o.method == 'GET'), isTrue);
+    await tap(tester, find.text('Verifikasi & simpan'));
+    expect(sent.where((o) => o.method == 'PUT').single.data, {'action': 'assessment',
+      'student': 's', 'target': 'k', 'verified': true, 'rating': 4});
+    expect(sent.last.method, 'GET');
+    expect(find.text('Verifikasi & simpan'), findsNothing);
+  });
+
+  for (final role in ['siswa', 'teacher', 'admin']) {
+    testWidgets('$role progress stays read only', (tester) async {
+      await mount(tester, role, linked: true);
+      await tap(tester, find.textContaining('Pengajar'));
+      if (role != 'siswa') await tap(tester, find.textContaining('Ayu'));
+      expect(find.text('Nilai sesi ini: 3/5'), findsOneWidget);
+      expect(find.text('Hapus'), findsNothing);
+      expect(sent.last.path, '/kbm/sessions/$id/progress');
+    });
   }
 
   testWidgets('locked Guru sees only password and logout', (tester) async {
@@ -86,6 +126,7 @@ void main() {
   testWidgets('admin reviews UUID snapshot before publishing', (tester) async {
     await mount(tester, 'admin');
     await tap(tester, find.text('Rencanakan semester'));
+    await tester.scrollUntilVisible(find.byType(TextField), 200);
     await tester.enterText(find.byType(TextField), id);
     await tap(tester, find.text('Buka kembali draf'));
     expect(sent.last.path, '/kbm/drafts/$id');

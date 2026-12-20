@@ -11,6 +11,12 @@ import '../auth/application/auth_controller.dart';
 import 'kbm_api.dart';
 
 part 'planning.dart';
+part 'room.dart';
+
+DateTime get _wib => DateTime.now().toUtc().add(const Duration(hours: 7));
+String get _today => _wib.toIso8601String().substring(0, 10);
+const _positions = {'quran': 'Al-Qur’an', 'hadits': 'Hadits', 'other': 'Lainnya'};
+List<Json> _items(dynamic value) => value is List ? rows(value) : [];
 
 const _months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
@@ -47,7 +53,8 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
   late final api = widget.api;
   late final owner = api.owner;
   late final locked = owner.isGuru && owner.mustChangePassword;
-  int month = DateTime.now().year == 2027 ? DateTime.now().month : 1;
+  int month = _wib.year == 2027 ? _wib.month : 1;
+  bool shared = false;
   String group = 'Semua';
   List<Json> sessions = [];
   Json? detail;
@@ -84,15 +91,18 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
   Future<void> load() => run(() async {
     timer?.cancel();
     sessions = [];
-    sessions = await api.sessions('2027-${_two(month)}');
-    if (mounted) scheduleReload(sessions);
+    final period = '2027-${_two(month)}';
+    sessions = shared ? await api.schedule(period) : await api.sessions(period);
+    sessions.sort((a, b) => '${a['date']} ${a['start_time']}'.compareTo('${b['date']} ${b['start_time']}'));
+    if (mounted && !shared) scheduleReload(sessions);
   });
 
   void scheduleReload(List<Json> list) {
     timer?.cancel();
     final now = DateTime.now().toUtc();
     final ends = list.where((s) => s['can_submit'] != true)
-        .map((s) => DateTime.parse('${s['date']}T${s['end_time']}+07:00'))
+        .expand((s) => [if (detail != null && owner.isGuru) s['start_time'], s['end_time']]
+            .map((time) => DateTime.parse('${s['date']}T$time+07:00')))
         .where((end) => end.isAfter(now)).toList()..sort();
     if (ends.isNotEmpty) {
       timer = Timer(ends.first.difference(now) + const Duration(seconds: 1), () {
@@ -102,7 +112,15 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
   }
 
   Future<void> open(Json row) => run(() async {
-    final next = await api.detail(row['id']);
+    if (shared) return;
+    timer?.cancel();
+    late Json next;
+    try {
+      next = await api.detail(row['id']);
+    } on KbmError catch (e) {
+      if (e.status == 403 || e.status == 404) { detail = null; sessions = []; }
+      rethrow;
+    }
     if (!mounted) return;
     detail = next;
     scheduleReload([next]);
@@ -169,7 +187,9 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
                   autocorrect: false, decoration: InputDecoration(labelText: const ['Password lama', 'Password baru', 'Ulangi password baru'][i]))),
               FilledButton(onPressed: busy ? null : change, child: const Text('Ganti password')),
             ] else if (detail != null) ...[
-              _Lesson(detail!),
+              if (_items(detail!['positions']).isNotEmpty)
+                _Room(key: ValueKey('room-${detail!['id']}'), api: api, lesson: detail!)
+              else _Lesson(detail!),
               OutlinedButton.icon(onPressed: busy ? null : () => open(detail!),
                   icon: const Icon(Icons.refresh), label: const Text('Periksa akses jurnal')),
               _Journal(key: ValueKey(detail!['id']), api: api, row: detail!),
@@ -182,9 +202,16 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
 
   List<Widget> schedule() {
     final visible = sessions.where((s) => group == 'Semua' || _grade(s['rombel']) == group).toList();
+    final next = visible.where((s) => (s['date'] as String).compareTo(_today) >= 0).firstOrNull;
     return [
-      PkgHero(leading: const Icon(Icons.school_outlined, size: 34), title: 'Jadwal & Jurnal KBM',
-          subtitle: '${owner.isGuru ? '${owner.username} • ' : ''}2027 • 90 menit per sesi • WIB'),
+      const Text('Senin, Selasa, Jumat • 90 menit • WIB'),
+      Wrap(spacing: 8, children: [for (final all in [false, true]) ChoiceChip(
+        label: Text(all ? 'Semua jadwal' : owner.kbmRole == 'teacher' ? 'Binaan saya' : 'Sesi saya'),
+        selected: shared == all, onSelected: busy ? null : (_) {
+          if (shared == all) return;
+          shared = all; group = 'Semua'; load();
+        })]),
+      if (shared) const Text('Kalender terbit • hanya jadwal, tanpa jurnal atau nilai.'),
       if (owner.kbmRole == 'admin') FilledButton.icon(onPressed: busy ? null : () {
         timer?.cancel();
         setState(() => planning = true);
@@ -198,11 +225,62 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
         ChoiceChip(label: Text(label), selected: group == label, onSelected: (_) => setState(() => group = label))]),
       if (!busy && error == null && visible.isEmpty) const ListTile(leading: Icon(Icons.event_available),
           title: Text('Belum ada sesi untuk pilihan ini.'), subtitle: Text('Coba bulan atau kelas lain.')),
-      for (final (index, row) in visible.indexed) PkgStagger(index: index.clamp(0, 5), id: row['id'],
-        child: Card(child: ListTile(onTap: busy ? null : () => open(row),
-          title: Text(_summary(row)), subtitle: Text('${_slot(row)}\n${row['journal'] != null ? 'Jurnal tersimpan' : row['can_submit'] == true ? 'Isi jurnal' : 'Jurnal belum dibuka'}'),
-          trailing: const Icon(Icons.chevron_right)))),
+      if (next != null) ...[
+        PkgSectionTitle(next['date'] == _today ? 'Hari ini' : 'Berikutnya bulan ini'),
+        for (final row in visible.where((s) => s['date'] == next['date'])) tile(row, true),
+        if (visible.any((s) => s['date'] != next['date'])) const PkgSectionTitle('Tanggal lain'),
+      ],
+      for (final row in visible.where((s) => s['date'] != next?['date'])) tile(row, false),
     ];
+  }
+
+  Widget tile(Json row, bool highlight) {
+    final status = row['journal'] != null ? 'Jurnal tersimpan' : row['can_submit'] == true ? 'Isi jurnal' : 'Jurnal belum dibuka';
+    return Card(color: highlight ? Theme.of(context).colorScheme.secondaryContainer : null,
+      child: ListTile(onTap: shared || busy ? null : () => open(row),
+        title: Text(_summary(row)), subtitle: Text(shared ? _slot(row) : '${_slot(row)}\n$status'),
+        trailing: shared ? null : const Icon(Icons.chevron_right)));
+  }
+}
+
+class _Timeline extends StatelessWidget {
+  const _Timeline(this.row, {this.room});
+  final Json row;
+  final _RoomState? room;
+
+  @override
+  Widget build(BuildContext context) {
+    final targets = _items(row['targets']);
+    var time = DateTime.parse('${row['date']}T${row['start_time']}Z');
+    String clock() => '${_two(time.hour)}:${_two(time.minute)}';
+    final blocks = <Widget>[];
+    for (final p in _items(row['positions'])) {
+      final pos = p['pos'];
+      final start = clock();
+      time = time.add(Duration(minutes: p['minutes']));
+      final units = targets.where((t) => t['pos'] == pos);
+      final classes = <String>{for (final t in units) t['grade'], ...List<String>.from(p['review_grades'] ?? [])}.toList()..sort();
+      blocks.add(ExpansionTile(title: Text('$start–${clock()} WIB • ${_positions[pos]}'),
+        subtitle: Text('${p['minutes']} menit • ${classes.map(_grade).join(', ')}'),
+        children: [for (final grade in classes) ...[
+          ListTile(title: Text(_grade(grade)), subtitle: Text(units.any((t) => t['grade'] == grade)
+              ? units.where((t) => t['grade'] == grade).map(_unit).join('\n') : 'Pengulangan / latihan')),
+          if (room != null) room!.delivery(grade, pos),
+        ]]));
+    }
+    return Column(children: [...blocks,
+      for (final t in targets.where((t) => t['pos'] == null)) ListTile(
+        title: Text('Referensi • ${_grade(t['grade'])}'), subtitle: Text(_unit(t))),
+    ]);
+  }
+
+  static String _unit(Json t) {
+    final portion = t['portion'];
+    return [
+      '${t['title']}', if (t['unit'] != null && t['unit'] != t['title']) '${t['unit']}',
+      if (t['part'] != null) 'bagian ${t['part']}',
+      if (portion is List && portion.length == 3) 'porsi ${portion[1] - portion[0]}/${portion[2]}',
+    ].join(' • ');
   }
 }
 
@@ -215,17 +293,19 @@ class _Warning extends StatelessWidget {
 }
 
 class _Lesson extends StatelessWidget {
-  const _Lesson(this.row);
+  const _Lesson(this.row, {this.room});
   final Json row;
+  final _RoomState? room;
   @override
   Widget build(BuildContext context) {
     final units = rows(row['targets']);
     return Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ListTile(title: Text(_summary(row)), subtitle: Text('${_slot(row)} • 90 menit • Semester ${row['semester']}')),
       // Published schedules can precede planning; empty targets alone do not imply practice.
-      if (units.isEmpty) ListTile(title: Text(row['can_submit'] == false
-          ? 'Belum ada target materi untuk sesi ini.' : 'Pengulangan / latihan')),
-      for (final target in units) ListTile(title: Text('${_grade(target['grade'])} • ${target['title']}'),
+      if (_items(row['positions']).isNotEmpty) _Timeline(row, room: room)
+      else if (units.isEmpty) ListTile(title: Text(row['can_submit'] == false
+          ? 'Belum ada target materi untuk sesi ini.' : 'Pengulangan / latihan'))
+      else for (final target in units) ListTile(title: Text('${_grade(target['grade'])} • ${target['title']}'),
           subtitle: Text('${target['category']} • ${target['unit']}')),
     ]));
   }
@@ -239,7 +319,9 @@ class _Journal extends StatefulWidget {
   State<_Journal> createState() => _JournalState();
 }
 
-class _JournalState extends State<_Journal> {
+class _JournalState extends State<_Journal> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
   late final fields = journalFields[widget.api.owner.kbmRole]!;
   late final values = <String, dynamic>{...?widget.row['journal'] as Json?};
   bool busy = false, saved = false;
@@ -273,9 +355,10 @@ class _JournalState extends State<_Journal> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final allowed = !stale && widget.row['can_submit'] == true;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const PkgSectionTitle('Jurnal saya'),
+      PkgSectionTitle(widget.api.owner.kbmRole == 'teacher' ? 'Observasi & tindak lanjut saya' : 'Jurnal saya'),
       if (!allowed) const Text('Jurnal bisa diisi setelah sesi berakhir dan akses dibuka server.'),
       if (widget.api.owner.isGuru) DropdownButton<String>(isExpanded: true,
         hint: const Text('Status pelaksanaan'), value: values['realization_status'],

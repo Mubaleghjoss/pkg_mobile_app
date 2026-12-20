@@ -53,7 +53,43 @@ void main() {
     }
   });
 
+  test('Guru allowlist matches method and whole route; no progress or admin calls', () async {
+    final user = account('guru');
+    await store.write(user);
+    for (final path in ['/kbm/sessionsXYZ', '/kbm/catalog', '/kbm/sessions/id/progress', '/dashboard']) {
+      await expectLater(dio.get<dynamic>(path), throwsA(isA<DioException>()));
+    }
+    await expectLater(dio.put<dynamic>('/kbm/schedule'), throwsA(isA<DioException>()));
+    expect(sent, isEmpty);
+    final api = KbmApi(dio, store, user);
+    await expectLater(api.assess('id', 's', 'k', 4, verified: false), throwsA(isA<KbmError>()));
+    await expectLater(api.assess('id', 's', 'k', 0, verified: true), throwsA(isA<KbmError>()));
+    await api.assess('id', 's', 'k', null, verified: true);
+    expect(sent.single.data, {'action': 'assessment', 'student': 's', 'target': 'k', 'rating': null, 'verified': true});
+    await api.attend('id', 's', 'izin');
+    expect(sent.last.data, {'action': 'presence', 'student': 's', 'status': 'izin'});
+    await api.deliver('id', 'smp_7', 'other', 0, '', 'Ulang');
+    expect(sent.last.data, {'action': 'delivery', 'grade': 'smp_7', 'pos': 'other', 'percent': 0, 'notes': '', 'handover': 'Ulang'});
+    expect(sent.every((o) => o.method == 'PUT' && o.path == '/kbm/sessions/id/room'), isTrue);
+  });
+
   for (final role in journalFields.keys) {
+    test('$role schedule and role-specific room path', () async {
+      final user = account(role);
+      await store.write(user);
+      final api = KbmApi(dio, store, user);
+      response = {'role': role, 'data': []};
+      await api.schedule('2027-03');
+      expect(sent.single.path, '/kbm/schedule');
+      expect(sent.single.queryParameters, {'month': '2027-03'});
+      response = {'data': <String,dynamic>{}};
+      await api.report('id');
+      expect(sent.last.path, '/kbm/sessions/id/${role == 'guru' ? 'room' : 'progress'}');
+      if (role != 'guru') await expectLater(api.attend('id', 's', 'izin'), throwsA(isA<KbmError>()));
+      await store.write(account('ortu'));
+      await expectLater(api.report('id'), throwsA(isA<KbmError>()));
+      expect(sent, hasLength(2));
+    });
     test('$role only writes own fields, never early or after account switch', () async {
       final user = account(role);
       await store.write(user);

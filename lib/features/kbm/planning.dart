@@ -13,6 +13,29 @@ class _PlanningState extends State<_Planning> {
   String grade = grades.first;
   TimeOfDay? start;
   final excluded = <String>{};
+  final minutes = <String, int>{for (final pos in _positions.keys) pos: 30};
+  final overrides = <String, Map<String, int>>{};
+  final mapping = <String, String>{};
+  bool valid(Map<String, int> values) => values.values.fold<int>(0, (a,b) => a+b) == 90;
+  bool get ready => valid(minutes) && overrides.values.every(valid);
+
+  Widget duration(Map<String, int> values) => Column(children: [
+    for (final pos in _positions.entries) Row(children: [
+      Expanded(child: Text(pos.value)),
+      DropdownButton<int>(value: values[pos.key],
+        items: [for (var i = 1; i <= 88; i++) DropdownMenuItem(value: i, child: Text('$i menit'))],
+        onChanged: busy ? null : (n) => setState(() => values[pos.key] = n!)),
+    ]),
+    if (!valid(values)) const _Warning('Jumlah harus 90 menit.'),
+  ]);
+
+  Future<void> addOverride() async {
+    bool allowed(DateTime d) => const [1,2,5].contains(d.weekday) && !excluded.contains(d.toIso8601String().split('T').first);
+    final date = await showDatePicker(context: context, firstDate: first, lastDate: last,
+        selectableDayPredicate: allowed, helpText: 'Ubah durasi satu tanggal');
+    if (!mounted || date == null) return;
+    setState(() => overrides.putIfAbsent(date.toIso8601String().split('T').first, () => {...minutes}));
+  }
   final selected = <String, List<String>>{};
   final uuid = TextEditingController();
   List<Json>? catalog;
@@ -60,7 +83,8 @@ class _PlanningState extends State<_Planning> {
 
   Future<void> holiday() async {
     final date = await showDatePicker(context: context, firstDate: first, lastDate: last,
-        initialDate: first, helpText: 'Kecualikan tanggal libur');
+        selectableDayPredicate: (d) => !overrides.containsKey(d.toIso8601String().split('T').first),
+        helpText: 'Kecualikan tanggal libur');
     if (date != null && mounted) setState(() => excluded.add(date.toIso8601String().split('T').first));
   }
 
@@ -72,6 +96,11 @@ class _PlanningState extends State<_Planning> {
   void preview({bool reopen = false}) => run(() async {
     final result = reopen ? await widget.api.reopen(uuid.text.trim()) : await widget.api.generate({
       'semester': semester, 'start_time': time, 'excluded_dates': excluded.toList()..sort(),
+      'minutes': minutes,
+      'overrides': [for (final item in overrides.entries) {'date': item.key, 'minutes': item.value}],
+      if (mapping.isNotEmpty) 'material_pos': {
+        for (final entry in mapping.entries) if (selected.values.any((ids) => ids.contains(entry.key))) entry.key: entry.value,
+      },
       if (selected.values.any((ids) => ids.isNotEmpty)) 'materials': {
         for (final entry in selected.entries) if (entry.value.isNotEmpty) entry.key: entry.value,
       },
@@ -83,6 +112,13 @@ class _PlanningState extends State<_Planning> {
       final parts = (result['start_time'] as String).split(':');
       start = TimeOfDay(hour: int.parse(parts.first), minute: int.parse(parts[1]));
       excluded..clear()..addAll(List<String>.from(result['excluded_dates']));
+      minutes.addAll(result['minutes'] is Map ? Map<String,int>.from(result['minutes']) : {for (final pos in _positions.keys) pos: 30});
+      overrides.clear();
+      for (final item in _items(result['overrides'])) {
+        overrides[item['date']] = Map<String,int>.from(item['minutes']);
+      }
+      mapping.clear();
+      if (result['material_pos'] is Map) mapping.addAll(Map<String,String>.from(result['material_pos']));
       selected.clear();
       for (final g in grades) {
         final ids = result['materials'] is Map ? result['materials'][g] : null;
@@ -124,15 +160,22 @@ class _PlanningState extends State<_Planning> {
     Wrap(spacing: 8, children: [for (final sem in [2, 1]) ChoiceChip(
       label: Text(sem == 2 ? 'Sem 2 • Jan–Jun' : 'Sem 1 • Jul–Des'), selected: semester == sem,
       onSelected: busy || semester == sem ? null : (_) => setState(() {
-        semester = sem; excluded.clear(); selected.clear(); error = null;
+        semester = sem; excluded.clear(); overrides.clear(); mapping.clear(); selected.clear(); error = null;
       }))]),
     ListTile(leading: const Icon(Icons.schedule), title: Text(time), subtitle: const Text('18:00–22:29 WIB'),
       onTap: busy ? null : pickTime),
-    const Text('Tambahkan semua libur secara manual. Mengganti semester menghapus pilihan libur dan materi.'),
+    ExpansionTile(title: Text('Durasi pos • ${minutes.values.join(' / ')} menit'),
+      subtitle: const Text('Al-Qur’an • Hadits • Lainnya'), children: [duration(minutes)]),
+    for (final item in overrides.entries) ExpansionTile(key: ValueKey(item.key), initiallyExpanded: true,
+      title: Text(_date(item.key)), children: [duration(item.value),
+        TextButton(onPressed: busy ? null : () => setState(() => overrides.remove(item.key)), child: const Text('Gunakan durasi biasa'))]),
+    TextButton(onPressed: busy || !ready ? null : addOverride, child: const Text('Atur durasi tanggal tertentu')),
+    if (!ready) const _Warning('Periksa durasi tiap tanggal.'),
+    const Text('Ganti semester menghapus tanggal khusus, libur dan materi.'),
     Wrap(spacing: 6, children: [for (final day in excluded.toList()..sort()) InputChip(
       label: Text(_date(day)), onDeleted: busy ? null : () => setState(() => excluded.remove(day)))]),
     OutlinedButton.icon(onPressed: busy ? null : holiday, icon: const Icon(Icons.event_busy), label: const Text('Tambah libur')),
-    FilledButton(onPressed: busy || start == null ? null : materials, child: const Text('Pilih materi PPG')),
+    FilledButton(onPressed: busy || start == null || !ready ? null : materials, child: const Text('Pilih materi PPG')),
     const Divider(height: 32),
     TextField(controller: uuid, enabled: !busy, decoration: const InputDecoration(labelText: 'UUID draf tersimpan')),
     TextButton(onPressed: busy ? null : () => preview(reopen: true), child: const Text('Buka kembali draf')),
@@ -143,11 +186,18 @@ class _PlanningState extends State<_Planning> {
     final options = {for (final item in catalog!) item['id'] as String: item};
     return [
       const Text('Tambahan opsional setelah target terstruktur. Pilih sesuai urutan belajar, maksimal 100 per kelas.'),
+      const Text('Pos berlaku untuk materi yang sama di semua kelas. Referensi saja tidak dinilai.'),
       Wrap(spacing: 6, children: [for (final g in grades) ChoiceChip(
         label: Text('${_grade(g)} • ${selected[g]?.length ?? 0}'), selected: grade == g,
         onSelected: busy ? null : (_) => setState(() => grade = g))]),
       for (final (i, id) in ids.indexed) Card(child: ListTile(
         title: Text('${i + 1}. ${options[id]?['title'] ?? 'Tidak aktif • hapus materi ini'}'),
+        subtitle: DropdownButton<String>(isExpanded: true, value: mapping[id] ?? '',
+          items: [const DropdownMenuItem(value: '', child: Text('Referensi saja')),
+            for (final p in _positions.entries) DropdownMenuItem(value: p.key, child: Text(p.value))],
+          onChanged: busy ? null : (pos) => setState(() {
+            if (pos == '') { mapping.remove(id); } else { mapping[id] = pos!; }
+          })),
         trailing: IconButton(tooltip: 'Hapus pilihan', icon: const Icon(Icons.remove_circle_outline),
             onPressed: busy ? null : () => setState(() => ids.removeAt(i))),
         leading: IconButton(tooltip: 'Naikkan urutan', icon: const Icon(Icons.arrow_upward),
