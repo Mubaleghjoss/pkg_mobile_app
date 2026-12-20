@@ -14,13 +14,14 @@ class ParentKbmReport extends ConsumerWidget {
       appBar: AppBar(title: const Text('Laporan KBM anak'), leading: BackButton(onPressed: () {
         if (context.canPop()) { context.pop(); } else { context.go('/monitoring'); }
       })),
-      body: SafeArea(child: _Reports(key: ObjectKey(owner), api: api, month: _wib.year == 2027 ? _wib.month : 1)),
+      body: SafeArea(child: _ReminderPanel(key: ObjectKey(owner), api: api,
+        child: _Reports(api: api, month: _wib.year == 2027 ? _wib.month : 1))),
     );
   }
 }
 
 class _Reports extends StatefulWidget {
-  const _Reports({super.key, required this.api, required this.month});
+  const _Reports({required this.api, required this.month});
   final KbmApi api;
   final int month;
   @override
@@ -29,7 +30,21 @@ class _Reports extends StatefulWidget {
 
 class _ReportsState extends State<_Reports> {
   static const periods = {'day':'Hari', 'week':'Pekan', 'month':'Bulan', 'semester':'Semester', 'year':'Tahun'};
-  static const actions = {'rotation':'Giliran penilaian', 'remedial':'Remedial', 'murojaah':'Murojaah'};
+  Uint8List? pdf;
+  String reason = '';
+
+  Future<void> view(String learner, String version) async {
+    if (busy) return;
+    setState(() { busy = true; notice = null; });
+    try {
+      final bytes = await api.officialPdf(day, learner, version);
+      if (mounted) pdf = bytes;
+    } catch (_) {
+      notice = 'PDF resmi tidak tersedia. Muat ulang laporan.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
   late DateTime day = _wib.year == 2027 && _wib.month == widget.month
       ? DateTime(2027, widget.month, _wib.day) : DateTime(2027, widget.month);
   late final api = widget.api;
@@ -52,6 +67,7 @@ class _ReportsState extends State<_Reports> {
       busy = true;
       generation++;
       reviewed = false;
+      reason = '';
       notice = null;
       data = null;
       error = null;
@@ -99,43 +115,73 @@ class _ReportsState extends State<_Reports> {
   }
 
   String suggestions(Json m) => 'Remedial ${m['remedial']} • Giliran ${m['rotation']} • '
-      'Murojaah jatuh tempo ${m['murojaah']} • Terlambat ${m['overdue']}';
+      'Deres hafalan jatuh tempo ${m['murojaah']} • Terlambat ${m['overdue']}';
 
   Widget competency(Json d) => Card(child: ListTile(
-    title: Text('${d['title']} • ${_positions[d['pos']]}'),
+    title: Text('${displayText(d['title'])} • ${_positions[d['pos']] ?? 'Kompetensi'}'),
     subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children:[
       Text('${d['first']} – ${d['last']}\n'
           '${d['rating'] == null ? 'Belum dinilai' : 'Nilai ${d['rating']}/5'}'
           '${d['rated'] == null ? '' : ' • ${d['rating'] == null ? 'dihapus ' : ''}${d['rated']}'}\n'
-          'Saran: ${actions[d['action']]} • ${d['due']}${d['overdue'] == true ? ' • Terlambat' : ''}'),
-      if (operationsEnabled) ..._evidence(d),
+          'Saran: ${followUpLabels[d['action']] ?? 'Tindak lanjut'} • ${d['due']}${d['overdue'] == true ? ' • Terlambat' : ''}'),
+      if (operationsEnabled) ...[
+        if (_academicText(d,guide:d['rubric'] == null).isNotEmpty)
+          Text(_academicText(d,guide:d['rubric'] == null).trim()),
+        ..._evidence(d),
+      ],
     ])));
 
   List<Widget> semester(Json result, Json learner) {
     final card = result['rapor'];
-    final snapshot = card?['summary'];
+    final pending = card?['correction'];
     final admin = widget.api.owner.kbmRole == 'admin';
     final verified = card?['status'] == 'verified';
     final key = learner['student'];
     void save({String? id}) => load(learner:key, change:() => widget.api.rapor(day, key, draftId:id, reviewed:id != null));
-    return [
-      if (snapshot != null) ExpansionTile(title:Text(verified ? 'Rapor terverifikasi' : 'Tinjau draf rapor'),
+    Widget review(Json version) {
+      final snapshot = version['summary'];
+      final verified = version['status'] == 'verified';
+      return ExpansionTile(title:Text(verified ? 'Rapor terverifikasi' : 'Tinjau draf rapor'),
         subtitle:Text(verified ? 'Salinan tetap • bisa berbeda dari hasil terkini' : 'Belum terlihat oleh siswa dan orang tua'),
         children:[
+          if (version['version'] != null) Text('Versi ${version['version']}'),
+          if (verified && version['version'] != null)
+            OutlinedButton(onPressed: busy ? null : () => view(key, version['id']), child: const Text('Buka PDF resmi')),
           Text('${snapshot['student']['name']} • ${_grade(snapshot['student']['grade'])}\n${snapshot['from']} – ${snapshot['to']}'),
           Text(scores(snapshot['student'])), Text(suggestions(snapshot['student'])),
           for (final d in _items(snapshot['details'])) competency(d),
           if (admin && !verified) ...[
-            const _Warning('Permanen: rapor tidak bisa diubah atau dibuka kembali, meski semester belum selesai atau nilai belum lengkap.'),
+            const _Warning('Permanen: setelah terbit, perubahan harus melalui versi koreksi baru.'),
             CheckboxListTile(value:reviewed, onChanged:(v) => setState(() => reviewed = v!),
               title:const Text('Saya sudah memeriksa siswa, semester, kelengkapan nilai dan tugas.')),
-            FilledButton(onPressed:reviewed && !busy ? () => save(id:card['id']) : null,
-              child:const Text('Konfirmasi & kunci permanen')),
+            FilledButton(onPressed:reviewed && !busy ? () => save(id:version['id']) : null,
+              child:const Text('Verifikasi dan terbitkan')),
           ],
-        ])
+        ]);
+    }
+    return [
+      if (card != null) review(card)
       else Text(result.containsKey('rapor') ? 'Belum ada rapor terverifikasi.' : 'Rapor semester belum tersedia.'),
       if (admin && !verified && result.containsKey('rapor') && _items(result['details']).isNotEmpty)
         OutlinedButton(onPressed:busy ? null : () => save(), child:Text(card == null ? 'Buat draf rapor' : 'Ganti draf dengan hasil terkini')),
+      if (admin && verified && card['history'] is List) ...[
+        ExpansionTile(title: const Text('Riwayat versi'), children: [
+          for (final v in _items(card['history'])) ListTile(
+            title: Text('Versi ${v['version']} • ${const {'verified':'Terbit','draft':'Draf','superseded':'Diganti'}[v['status']]}'),
+            subtitle: Text(displayText(v['reason'] ?? 'Publikasi awal')),
+            trailing: v['status'] == 'verified' ? IconButton(tooltip: 'PDF resmi versi ${v['version']}',
+              onPressed: busy ? null : () => view(key, v['id']), icon: const Icon(Icons.picture_as_pdf)) : null,
+          ),
+        ]),
+        if (pending != null) review(pending),
+        TextField(maxLength: 500, enabled: !busy, autocorrect: false, enableSuggestions: false,
+          decoration: const InputDecoration(labelText: 'Alasan koreksi'),
+          onChanged: (v) => setState(() => reason = v.trim())),
+        OutlinedButton(onPressed: busy || reason.isEmpty || reason.runes.length > 500 ? null : () {
+          final explanation = reason;
+          load(learner:key, change:() => api.correct(day, key, pending?['id'] ?? card['id'], explanation));
+        }, child: Text(pending == null ? 'Buat draf koreksi' : 'Ganti draf koreksi')),
+      ],
       const PkgSectionTitle('Hasil terkini • bukan rapor tetap'),
     ];
   }
@@ -188,7 +234,7 @@ class _ReportsState extends State<_Reports> {
         'Tersampaikan dihitung dari persentase laporan guru, bukan nilai siswa.\n'
         'Cakupan = pasangan siswa dan kompetensi yang dinilai dari sesi selesai. Penguasaan = rata-rata nilai terakhir yang masih ada. '
         'Pilih Tahun untuk melihat akumulasi.\n'
-        'Belum dinilai: giliran 7 hari. Nilai 1–2: remedial 7 hari. Nilai 3–5: murojaah 14 hari. Terlambat termasuk dalam saran di atas.'))]),
+        'Belum dinilai: giliran 7 hari. Nilai 1–2: remedial 7 hari. Nilai 3–5: Deres hafalan 14 hari. Terlambat termasuk dalam saran di atas.'))]),
       if (roster.length == 1) ...[
         const PkgSectionTitle('Kompetensi & tindak lanjut'),
         if (details.isEmpty) const Text('Belum ada kompetensi dari sesi selesai.'),
@@ -215,7 +261,11 @@ class _ReportsState extends State<_Reports> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (_, size) => ListView(
+  Widget build(BuildContext context) => pdf != null ? Column(children: [
+    TextButton(onPressed: () => setState(() => pdf = null), child: const Text('Tutup PDF resmi')),
+    Expanded(child: PdfViewer.data(pdf!, sourceName: 'rapor-${identityHashCode(pdf)}',
+      params: PdfViewerParams(errorBannerBuilder: (_, _, _, _) => const Text('PDF tidak dapat dibuka.')))),
+  ]) : LayoutBuilder(builder: (_, size) => ListView(
     key: ValueKey(generation), padding: pkgPagePadding(size.maxWidth, maxWidth: 760), children: [
       Wrap(spacing: 6, children: [for (final p in periods.entries) ChoiceChip(label: Text(p.value),
         selected: period == p.key, onSelected: busy ? null : (_) {

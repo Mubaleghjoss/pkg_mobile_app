@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../../core/display_text.dart';
 import '../../shared/widgets/pkg_ui.dart';
 import '../../shared/motion/motion.dart';
 import '../materi/presentation/admin_pdf_picker.dart';
@@ -233,7 +234,7 @@ class _AnnouncementsState extends ConsumerState<_Announcements> {
       onTap: busy ? null : () => open(row['id'] as int),
       leading: CircleAvatar(child: Icon(row['priority'] == 'important' ? Icons.priority_high :
           admin ? Icons.campaign_outlined : row['read_at'] == null ? Icons.mark_email_unread_outlined : Icons.drafts_outlined)),
-      title: Text('${row['title']}', style: TextStyle(fontWeight: !admin && row['read_at'] == null ? FontWeight.bold : null)),
+      title: Text(displayText('${row['title']}'), style: TextStyle(fontWeight: !admin && row['read_at'] == null ? FontWeight.bold : null)),
       subtitle: Text('${row['priority'] == 'important' ? 'Penting • ' : ''}${_status(row)}\n${_date(row['published_at'] ?? row['publish_at'] ?? row['created_at'])}'),
       trailing: Icon(row['has_image'] == true || row['has_pdf'] == true ? Icons.attach_file : Icons.chevron_right),
     ))))),
@@ -248,11 +249,11 @@ class _AnnouncementsState extends ConsumerState<_Announcements> {
     final link = announcementLink('${item['link']}');
     return [
       PkgHeroLink(tag: ('announcement', admin, id), child: Material(type: MaterialType.transparency,
-        child: PkgHero(title: '${item['title']}', subtitle: '${item['priority'] == 'important' ? 'Penting • ' : ''}${_status(item)}'))),
+        child: PkgHero(title: displayText('${item['title']}'), subtitle: '${item['priority'] == 'important' ? 'Penting • ' : ''}${_status(item)}'))),
       const SizedBox(height: 16),
       if (item['published_at'] != null || item['publish_at'] != null) Text('Terbit: ${_date(item['published_at'] ?? item['publish_at'])}'),
       if (item['expires_at'] != null) Text('Berakhir: ${_date(item['expires_at'])}'),
-      const Divider(height: 32), SelectableText('${item['body']}', style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.55)),
+      const Divider(height: 32), SelectableText(displayText('${item['body']}'), style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.55)),
       const SizedBox(height: 16),
       if (!ApiConfig.staging && link != null) TextButton.icon(icon: const Icon(Icons.open_in_new), label: Text('Buka di browser: $link'),
         onPressed: busy ? null : () => run(() async {

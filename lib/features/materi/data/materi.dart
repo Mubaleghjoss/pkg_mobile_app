@@ -1,3 +1,5 @@
+import '../../../core/display_text.dart';
+
 /// Model materi pembinaan.
 ///
 /// Field diverifikasi dari respons nyata `GET /api/v1/materi` (ringkas) dan
@@ -47,8 +49,8 @@ class Materi {
 
   factory Materi.fromJson(Map<String, dynamic> json) => Materi(
         id: (json['id'] as num?)?.toInt() ?? 0,
-        judul: '${json['judul'] ?? ''}',
-        deskripsi: _str(json['deskripsi']),
+        judul: displayText('${json['judul'] ?? ''}'),
+        deskripsi: _str(displayText('${json['deskripsi'] ?? ''}')),
         bulan: DateTime.tryParse('${json['bulan']}'),
         calendarDate: DateTime.tryParse('${json['calendar_date']}'),
         folder: json['folder'] is Map
@@ -110,7 +112,7 @@ class MateriPdf {
   final String url;
 
   factory MateriPdf.fromJson(Map<String, dynamic> json) => MateriPdf(
-        name: '${json['nama'] ?? json['name'] ?? 'Dokumen'}',
+        name: displayText('${json['nama'] ?? json['name'] ?? 'Dokumen'}'),
         url: '${json['url'] ?? ''}',
       );
 }

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pkgenerus_app/app/navigation/navigation_policy.dart';
 import 'package:pkgenerus_app/core/network/api_client.dart';
+import 'package:pkgenerus_app/core/display_text.dart';
 import 'package:pkgenerus_app/core/storage/session_store.dart';
 import 'package:pkgenerus_app/features/auth/application/auth_controller.dart';
 import 'package:pkgenerus_app/features/auth/data/auth_repository.dart';
@@ -23,6 +24,12 @@ void main() {
     response = {};
     dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
       sent.add(options);
+      if (options.queryParameters['format'] == 'rapor') {
+        handler.resolve(Response<ResponseBody>(requestOptions:options, statusCode:200,
+          headers: Headers.fromMap({'content-type':['application/pdf']}),
+          data: ResponseBody.fromString(response['pdf'] ?? '%PDF-1.4',200)));
+        return;
+      }
       handler.resolve(Response(requestOptions: options, statusCode: 200, data: response));
     }));
   });
@@ -189,6 +196,100 @@ void main() {
       expect((await api.reports('semester',day))['rapor'],isNull);
     });
   }
+
+  test('legacy copy and interval codes normalize without changing payloads', () {
+    for (final old in ['Murojaah','Muraja’ah','MUROJA`AH','Muroja\'ah','Murajaah hafalan','Deres hafalan hafalan']) {
+      expect(displayText('A: $old!'), 'A: Deres hafalan!');
+    }
+    for (final days in [7,30,90]) {
+      expect(displayText('hafalan_$days'), 'Deres hafalan ($days hari)');
+      expect(displayText('Hafalan $days hari'), 'Deres hafalan ($days hari)');
+      expect(displayText('Murojaah Deres hafalan ($days hari)'), 'Deres hafalan ($days hari)');
+    }
+  });
+
+  for (final role in ['admin','ortu','siswa']) {
+    test('$role only scoped verified UUIDs can fetch authenticated PDF', () async {
+      final user = account(role);
+      await store.write(user);
+      final api = KbmApi(dio,store,user);
+      final card = {...draftCard,'status':'verified','version':1,
+        'correction':{...draftCard,'id':other,'version':2},
+        'history':[{'id':lesson,'version':1,'status':'verified'},
+          {'id':other,'version':2,'status':'draft','reason':'private'}]};
+      response = {'role':role,'data':{...summary,'students':[summary['student']],'rapor':card}};
+      final scoped = (await api.reports('semester', day))['rapor'] as Json;
+      expect(scoped.containsKey('correction'),role == 'admin');
+      expect(scoped.containsKey('history'),role == 'admin');
+      await expectLater(api.officialPdf(day,student,other),throwsA(isA<KbmError>()));
+      await expectLater(api.officialPdf(day,target,lesson),throwsA(isA<KbmError>()));
+      expect(sent,hasLength(1));
+      expect(await api.officialPdf(day,student,lesson), '%PDF-1.4'.codeUnits);
+      expect(sent.last.queryParameters['version'], lesson);
+      expect(sent.last.followRedirects,isFalse);
+      expect(sent.last.headers['Authorization'],'Bearer test');
+      response = {'pdf':'<html>not PDF'};
+      await expectLater(api.officialPdf(day,student,lesson),throwsA(isA<KbmError>()));
+      await expectLater(api.correct(day,student,other,' '),throwsA(isA<KbmError>()));
+      if (role == 'admin') {
+        response = {'data':draftCard};
+        await api.correct(day,student,other,' Alasan ');
+        expect(sent.last.data,{'action':'correct','student':student,'id':other,'date':'2027-01-04','reason':'Alasan'});
+      } else {
+        await expectLater(api.correct(day,student,other,'Alasan'),throwsA(isA<KbmError>()));
+      }
+    });
+  }
+
+  test('Room inventory, effective capacity, opaque locks and reference revisions', () async {
+    final owner = account('admin');
+    await store.write(owner);
+    final api = KbmApi(dio, store, owner);
+    const id = '12345678-1234-1234-1234-123456789012';
+    const next = '22345678-1234-1234-1234-123456789012';
+    const room = {'name':'Aula Barat','capacity':25};
+    final target = <String,dynamic>{'key':'a'*64,'rubric_guide':{'domain':'tajwid',
+      'criteria':{'fluency':'Lancarkan','accuracy':'Murojaah hafalan'}}};
+    final lesson = <String,dynamic>{'slot':'opaque','editable':true,'teacher':'Guru','headcount':20,
+      'room':{...room,'capacity':20},'targets':[target]};
+    final draft = <String,dynamic>{'id':id,'status':'draft','publishable':true,'gaps':[],
+      'capacity':20,'rooms':[room],'sessions':[lesson]};
+    expect(criteriaFor(target).values,['Deres hafalan','Lancarkan','Kemandirian']);
+    expect(criteriaFor({}),rubricLabels);
+    for (final invalid in [[room,{...room,'name':' aula   BARAT '}],[{...room,'capacity':1001}],
+        [{...room,'capacity':0}],[{...room,'name':' '}],List.generate(61,(i)=>{...room,'name':'$i'})]) {
+      await expectLater(api.generate({'rooms':invalid}),throwsA(isA<KbmError>()));
+    }
+    expect(sent,isEmpty);
+    response = {'data':draft};
+    await api.generate({'rooms':[room],'capacity':20});
+    expect(KbmApi.complete(draft),isTrue);
+    expect(KbmApi.complete({...draft,'sessions':[{...lesson,'headcount':21}]}),isFalse);
+    expect(KbmApi.complete({...draft,'sessions':[{...lesson,'room':null}]}),isFalse);
+    Future<Json> revise(Json patch) => api.generate({'from_draft':id,...patch},previous:draft);
+    await expectLater(revise({'room':{'slot':'opaque','name':'Other'}}),throwsA(isA<KbmError>()));
+    await expectLater(revise({'room':{'slot':'wrong','name':null}}),throwsA(isA<KbmError>()));
+    for (final name in ['Aula Barat',null]) {
+      response = {'data':{...draft,'id':next,'room_locks':{'opaque':?name}}};
+      final patch = {'room':{'slot':'opaque','name':name}};
+      await revise(patch);
+      expect(sent.last.data,{'from_draft':id,...patch});
+    }
+    const value = {'source':'Edisi uji','context':'Surat uji','type':'ayat','from':1,'to':286};
+    Future<Json> reference(Json? v) => revise({'reference':{'target':target['key'],'value':v}});
+    for (final bad in [{'from':0},{'to':287},{'type':'hadits'},{'source':' '},{'from':5,'to':4}]) {
+      await expectLater(reference({...value,...bad}),throwsA(isA<KbmError>()));
+    }
+    expect(sent,hasLength(3));
+    await expectLater(reference(value),throwsA(isA<KbmError>())); // ignored by older server
+    response = {'data':{...draft,'id':next,'sessions':[{...lesson,'targets':[
+      {...target,'reference':{...value,'status':'manual'}}]}]}};
+    await reference(value);
+    expect(sent.last.data['reference']['value'],value);
+    response = {'data':{...draft,'id':next}};
+    await reference(null);
+    expect(sent.last.data['reference'],{'target':target['key'],'value':null});
+  });
 
   test('Guru duty allowlist, rubric and scoped followups', () async {
     final user = account('guru');

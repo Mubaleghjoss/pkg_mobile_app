@@ -1,10 +1,16 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
+
+import '../../core/display_text.dart';
 
 import '../../core/api_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/storage/session_store.dart';
 
 part 'operations_api.dart';
+part 'extensions_api.dart';
+part 'academic_api.dart';
 
 const operationsEnabled = ApiConfig.staging || ApiConfig.localQa;
 typedef Json = Map<String, dynamic>;
@@ -36,10 +42,13 @@ class KbmApi {
   final SessionStore store;
   final AuthSession owner;
 
+  void Function()? onMutation;
+  final _publications = <(String, int, String)>{};
+  final _actions = <Json>{};
   bool get parent => owner.actor == AuthActor.ortu && owner.role == 'ortu';
 
   Future<dynamic> _call(String path, {String method = 'GET', Json? body, String? month, Json? query}) async {
-    final reports = path == 'reports' && method == 'GET';
+    final reports = (path == 'reports' || operationsEnabled && path == 'reminders') && method == 'GET';
     final snapshot = await store.readSnapshot();
     if (snapshot == null || !identical(snapshot.session, owner) || owner.isExpired ||
         (owner.kbmRole == null && !(parent && reports)) || (owner.isGuru && owner.mustChangePassword) ||
@@ -48,7 +57,9 @@ class KbmApi {
     }
     final response = await dio.request<dynamic>('/kbm/$path', data: body,
         queryParameters: month == null ? query : {'month': month},
-        options: ApiClientFactory.requireSession(snapshot)..method = method);
+        options: ApiClientFactory.requireSession(snapshot)..method = method).whenComplete(() {
+      if (operationsEnabled && method != 'GET') onMutation?.call();
+    });
     if (!snapshot.isSameSession(await store.readSnapshot())) {
       throw const KbmError('Sesi telah berubah.');
     }
@@ -88,6 +99,7 @@ class KbmApi {
         (self && (grade != null || student != null && (!semester || student != _ownLearner || term != _ownTerm)))) {
       throw const KbmError('Periksa pilihan laporan.');
     }
+    _publications.clear();
     if (self && student == null) _ownLearner = null;
     final data = await _call('reports', query: {
       'period': period, 'date': day.toIso8601String().substring(0, 10),
@@ -118,7 +130,7 @@ class KbmApi {
       final card = data['rapor'];
       if (card == null || _validCard(card, day, roster.single['student'], owner.kbmRole == 'admin') &&
           card['summary']['from'] == data['from'] && card['summary']['to'] == data['to']) {
-        scoped['rapor'] = card;
+        scoped['rapor'] = card == null ? null : _scopeCard(card, day, roster.single['student']);
       }
     }
     return scoped;
@@ -168,12 +180,18 @@ class KbmApi {
   }
 
   Future<List<Json>> catalog() async => rows(await _call('catalog'));
-  Future<Json> generate(Json plan) async {
+  Future<Json> generate(Json plan, {Json? previous}) async {
+    if (_academic(plan) && (owner.kbmRole != 'admin' || !_validPatch(plan,previous))) {
+      throw const KbmError('Periksa ruang dan rujukan pada draf.');
+    }
     final capacity = plan['capacity'];
     if (capacity != null && (!operationsEnabled || capacity is! int || capacity < 1 || capacity > 1000)) {
       throw const KbmError('Kapasitas harus 1–1.000 siswa.');
     }
     final result = await _call('drafts', method: 'POST', body: plan) as Json;
+    if (!_echoed(plan, previous, result)) {
+      throw const KbmError('Ruang atau rujukan belum sesuai. Periksa kembali draf.');
+    }
     if (capacity != null && (result['capacity'] != capacity ||
         rows(result['sessions']).any((s) => s['headcount'] is! int))) {
       throw const KbmError('Kapasitas belum diperiksa server. Jangan terbitkan draf ini.');
@@ -188,6 +206,7 @@ class KbmApi {
   }
 
   static bool complete(Json draft) => draft['status'] == 'draft' && draft['publishable'] == true &&
+      (!_academic(draft) || operationsEnabled && _checkedRooms(draft, publishing:true)) &&
       (draft['gaps'] as List).isEmpty && (draft['sessions'] as List).isNotEmpty &&
       rows(draft['sessions']).every((s) => '${s['teacher'] ?? ''}'.trim().isNotEmpty);
 

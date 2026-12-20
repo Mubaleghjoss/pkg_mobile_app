@@ -20,6 +20,15 @@ void main() {
     await mount(false);
     expect(find.byIcon(Icons.open_in_browser), findsNothing);
     await mount(true);
+    if (ApiConfig.staging) {
+      expect(find.text('Atur Binaan'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Operasional admin Web');
+      await tester.pumpAndSettle();
+      expect(find.text('Menu tidak ditemukan.'), findsOneWidget);
+      expect(find.byIcon(Icons.open_in_browser), findsNothing);
+      expect(calls, isEmpty);
+      return;
+    }
     await tester.dragUntilVisible(find.text('Kelola jadwal presensi'),
         find.byType(ListView), const Offset(0, -200));
     await tester.pumpAndSettle();

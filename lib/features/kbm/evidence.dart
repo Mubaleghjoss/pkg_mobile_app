@@ -1,12 +1,11 @@
 part of 'kbm_screen.dart';
 
-List<Widget> _evidence(Json rating, {ValueChanged<String?>? act}) {
-  const kinds = {'remedial':'Remedial', 'hafalan_7':'Hafalan 7 hari',
-    'hafalan_30':'Hafalan 30 hari', 'hafalan_90':'Hafalan 90 hari'};
+List<Widget> _evidence(Json rating, {Json? target, ValueChanged<String?>? act}) {
+  const kinds = followUpLabels;
   final tasks = _items(rating['tasks']);
   final rubric = rating['rubric'];
   return [
-    if (rubric is Json) Text([for (final e in rubricLabels.entries)
+    if (rubric is Json) Text([for (final e in criteriaFor(target ?? rating).entries)
       if (rubric[e.key] is int) '${e.value} ${rubric[e.key]}'].join(' • ')),
     for (final t in tasks) if (kinds.containsKey(t['kind'])) ...[
       Text('Tugas: ${kinds[t['kind']]} • ${t['due']} • ${t['done'] == true ? 'Selesai' : 'Belum selesai'}'),
@@ -19,7 +18,8 @@ List<Widget> _evidence(Json rating, {ValueChanged<String?>? act}) {
 }
 
 class _Rubric extends StatefulWidget {
-  const _Rubric({required this.title, required this.submit});
+  const _Rubric({super.key, required this.target, required this.title, required this.submit});
+  final Json target;
   final String title;
   final ValueChanged<Json> submit;
   @override
@@ -30,7 +30,7 @@ class _RubricState extends State<_Rubric> {
   final values = <String,int>{};
   @override
   Widget build(BuildContext context) => ExpansionTile(title:const Text('Nilai dengan rubrik (opsional)'), children:[
-    for (final e in rubricLabels.entries) Row(children:[Expanded(child:Text(e.value)),
+    for (final e in criteriaFor(widget.target).entries) Row(children:[Expanded(child:Text(e.value)),
       DropdownButton<int>(value:values[e.key], hint:const Text('1–5'), items:[
         for (int i=1;i<=5;i++) DropdownMenuItem(value:i, child:Text('$i'))],
         onChanged:(v) => setState(() => values[e.key] = v!))]),

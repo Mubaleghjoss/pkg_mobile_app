@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pkgenerus_app/core/api_config.dart';
+import 'package:pkgenerus_app/features/app_update/domain/app_release.dart';
 import 'package:pkgenerus_app/features/app_update/data/app_update_repository.dart';
 
 void main() {
@@ -11,8 +13,10 @@ void main() {
 
   for (final abi in ['arm64-v8a', 'armeabi-v7a', 'x86_64', '../arm64-v8a', null]) {
     test('HEAD and download URI for preferred ABI $abi', () async {
+      var abiCalls = 0;
       if (abi != null) {
         messenger.setMockMethodCallHandler(channel, (call) async {
+          abiCalls++;
           expect(call.method, 'preferredAbi');
           return abi;
         });
@@ -21,6 +25,27 @@ void main() {
       final arm = abi == 'arm64-v8a' || abi == 'armeabi-v7a';
       final expected = arm ? base.replace(queryParameters: {'abi': abi}) : base;
       final dio = Dio();
+      final repo = AppUpdateRepository(dio: dio);
+      if (ApiConfig.staging) {
+        final requests = <Uri>[];
+        dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
+          requests.add(options.uri);
+          handler.reject(DioException(requestOptions: options));
+        }));
+        expect(await repo.latest(), isNull);
+        expect(abiCalls, 0);
+        final release = AppRelease(
+          versionName: '1.5.3',
+          versionCode: 20,
+          downloadUrl: expected,
+          size: 123,
+          sha256: 'a' * 64,
+        );
+        expect(release.isValid, isTrue);
+        await expectLater(repo.downloadApk(release), throwsStateError);
+        expect(requests, isEmpty);
+        return;
+      }
       String? selected = arm ? abi : 'universal';
       var hash = 'a' * 64;
       dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) {
@@ -38,7 +63,6 @@ void main() {
           }),
         ));
       }));
-      final repo = AppUpdateRepository(dio: dio);
       expect((await repo.latest())?.downloadUrl, expected);
       selected = 'universal';
       expect((await repo.latest())?.downloadUrl, base);

@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../display_text.dart';
+
 // Keep in sync with PkgApplication (also runs on background-only launches).
 enum NotificationTone {
   chat('pkg_chat', 'Pesan'),
@@ -210,8 +212,8 @@ class FlutterLocalNotifikasi implements NotifikasiLokal {
       }
       await _plugin.show(
         id,
-        judul,
-        isi,
+        displayText(judul),
+        displayText(isi),
         NotificationDetails(
           android: tone.details(actionable: _inboxRoute(route)),
           iOS: const DarwinNotificationDetails(),

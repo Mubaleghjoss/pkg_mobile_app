@@ -1,3 +1,5 @@
+import '../../../core/display_text.dart';
+
 /// Event kalender read-only yang sudah dinormalisasi ke zona waktu perangkat.
 class CalendarEvent {
   const CalendarEvent({
@@ -15,7 +17,7 @@ class CalendarEvent {
     final rawEnd = json['end'];
     return CalendarEvent(
       id: '${json['id'] ?? ''}',
-      title: '${json['title'] ?? ''}',
+      title: displayText('${json['title'] ?? ''}'),
       start: DateTime.parse('${json['start']}').toLocal(),
       end: rawEnd == null ? null : DateTime.parse('$rawEnd').toLocal(),
       allDay: json['all_day'] == true,

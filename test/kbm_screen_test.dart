@@ -19,13 +19,14 @@ void main() {
   const id = '12345678-1234-1234-1234-123456789012';
   const lesson = {'id': id, 'date': '2027-01-01', 'semester': 2, 'start_time': '19:30',
     'end_time': '21:00', 'teacher': 'Pengajar', 'rombel': 'smp', 'targets': [], 'can_submit': true};
-  late List<RequestOptions> sent;
+  late List<RequestOptions> sent, reminders;
   bool offline = false;
   double scale = 1;
   setUp(() { offline = false; scale = 1; });
   Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false, bool short = false}) async {
     const target = {'grade': 'smp_7', 'pos': 'quran', 'key': 'k', 'title': 'Mad'};
     final row = <String, dynamic>{...lesson, if (preplan) 'can_submit': false,
+      if (preplan) 'room':{'name':'Barat','capacity':24},
       if (short) ...{'rombel':'k7-8', 'grades':['smp_7'], 'end_time':'20:00', 'targets':[target],
         'positions':[{'pos':'quran','minutes':30,'review_grades':[]}]},
       if (linked) ...{'targets': [target], 'positions': [for (final p in ['quran','hadits','other'])
@@ -35,10 +36,11 @@ void main() {
     final store = MemorySessionStore();
     await store.write(user);
     sent = [];
+    reminders = [];
     final dio = ApiClientFactory(sessionStore: store).dio;
     bool entered = false;
     dio.interceptors.add(InterceptorsWrapper(onRequest: (o, h) {
-      sent.add(o);
+      (o.path == '/kbm/reminders' ? reminders : sent).add(o);
       if (offline) {
         h.reject(DioException(requestOptions: o, type: DioExceptionType.receiveTimeout, message: 'private-error'));
         return;
@@ -52,6 +54,11 @@ void main() {
       final from = lateTerm ? '2027-07-01' : '2027-01-01';
       final to = lateTerm ? '2027-12-31' : semester ? '2027-06-30' : '2027-01-31';
       final data = switch (o.path) {
+        '/kbm/reminders' => [<String,dynamic>{'name':'Ana','grade':'smp_7','student':'a'*64,'target':'b'*64,
+          'title':'MURAJA’AH hafalan surat','kind':'hafalan_30','due':'2028-01-02','overdue':true,
+          'contacted':false,'lesson':id,'task':id,'date':'2027-12-03','assessment':'c'*64,
+          'action':role == 'guru' ? 'complete' : 'contact'}],
+        '/kbm/sessions/$id/contact' => {'contacted':true},
         '/kbm/sessions/$id/duty' => <String,dynamic>{'records':[if (entered) <String,dynamic>{'teacher':'d'*64,'in':'19:30','out':null}],
           if (role == 'admin') 'choices':[]},
         '/kbm/reports' => <String,dynamic>{'from':from,'to':to,'as_of':'2027-01-11','unmapped':0,
@@ -60,7 +67,10 @@ void main() {
           if (semester && single) 'rapor':<String,dynamic>{'id':id,'status':role == 'admin' ? 'draft' : 'verified',
             'summary':<String,dynamic>{'from':from,'to':to,
               'student':<String,dynamic>{...score,'student':'a'*64,'name':'Ayu','grade':'smp_7'},
-              'details':[<String,dynamic>{'title':'Nilai tetap','pos':'quran','rating':4,'action':'murojaah','due':'2027-01-15',
+              'details':[<String,dynamic>{'title':'Nilai tetap Murojaah Hafalan','pos':'quran','rating':4,'action':'murojaah','due':'2027-01-15',
+                'reference':{'status':'manual','type':'ayat','from':2,'to':4,'source':'Edisi uji','context':'Contoh'},
+                'rubric_guide':{'domain':'quran','criteria':{'fluency':'Baca lancar'}},
+                'rubric':{'accuracy':4,'fluency':5,'independence':3},
                 'tasks':[<String,dynamic>{'id':id,'kind':'hafalan_7','due':'2027-01-08','done':true}]}]}},
           'metrics':{...score,'planned_grade_minutes':30,'reported_grade_minutes':30,'delivered_grade_minutes':0},
           'students':[for (final name in ['Ayu', if (!single) 'Dwi'])
@@ -98,6 +108,28 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(finder);
     await tester.pumpAndSettle();
+  }
+
+  for (final role in ['teacher','guru','ortu']) {
+    testWidgets('$role automatic reminders render legacy terms and enforce actions', (tester) async {
+      await mount(tester, role);
+      expect(reminders.single.queryParameters, isEmpty);
+      await tap(tester, find.textContaining('1 terlambat'));
+      expect(find.textContaining('Deres hafalan surat'), findsOneWidget);
+      expect(find.textContaining('Deres hafalan (30 hari)'), findsOneWidget);
+      expect(find.textContaining('hafalan hafalan'), findsNothing);
+      if (role == 'ortu') {
+        expect(find.text('Catat pendampingan Pamong'), findsNothing);
+        return;
+      }
+      await tap(tester, find.text(role == 'guru' ? 'Tandai selesai' : 'Catat pendampingan Pamong'));
+      await tap(tester, find.text('Ya, simpan'));
+      final put = sent.singleWhere((o) => o.method == 'PUT');
+      expect(put.path, '/kbm/sessions/$id/${role == 'guru' ? 'room' : 'contact'}');
+      expect(put.data, {'student':'a'*64,'target':'b'*64,'assessment':'c'*64,'task':id,
+        if (role == 'guru') 'action':'complete'});
+      expect(reminders, hasLength(2));
+    });
   }
 
   testWidgets('short mixed group uses visible grade and actual minutes', (tester) async {
@@ -239,8 +271,10 @@ void main() {
       if (role == 'siswa') await tap(tester,find.text('Laporan KBM'));
       await tap(tester,find.text('Semester'));
       await tap(tester,find.text('Rapor terverifikasi'));
-      expect(find.textContaining('Nilai tetap'),findsOneWidget);
-      expect(find.textContaining('Tugas: Hafalan 7 hari'),findsOneWidget);
+      expect(find.textContaining('Nilai tetap Deres hafalan •'),findsOneWidget);
+      expect(find.textContaining('Tugas: Deres hafalan (7 hari)'),findsOneWidget);
+      expect(find.textContaining('belum diverifikasi: Edisi uji, Contoh, ayat 2–4'),findsOneWidget);
+      expect(find.text('Ketepatan 4 • Baca lancar 5 • Kemandirian 3'),findsOneWidget);
       expect(find.textContaining('Hasil terkini'),findsOneWidget);
       expect(find.textContaining(id),findsNothing);
       expect(find.textContaining('Konfirmasi'),findsNothing);
@@ -254,8 +288,9 @@ void main() {
     await tap(tester,find.text('Semester'));
     await tester.scrollUntilVisible(find.textContaining('Ayu'),150);
     await tap(tester,find.textContaining('Ayu'));
+    await tester.scrollUntilVisible(find.text('Tinjau draf rapor'), 100);
     await tap(tester,find.text('Tinjau draf rapor'));
-    final confirm = find.widgetWithText(FilledButton,'Konfirmasi & kunci permanen');
+    final confirm = find.widgetWithText(FilledButton,'Verifikasi dan terbitkan');
     expect(tester.widget<FilledButton>(confirm).onPressed,isNull);
     expect(find.textContaining('Permanen:'),findsOneWidget);
     await tap(tester,find.byType(Checkbox));
@@ -271,16 +306,30 @@ void main() {
     expect(find.byTooltip('Keluar'), findsOneWidget);
     expect(find.byTooltip('Perpanjang sesi'), findsNothing);
     expect(sent, isEmpty);
+    expect(reminders, isEmpty);
   });
 
   testWidgets('published preplan keeps teacher visible without assuming practice or enabling submissions', (tester) async {
     await mount(tester, 'guru', preplan: true);
     await tap(tester, find.textContaining('Pengajar'));
     expect(find.textContaining('Guru: Pengajar'), findsOneWidget);
+    expect(find.textContaining('Ruang Barat • maks. 24 siswa'), findsOneWidget);
     expect(find.text('Belum ada target materi untuk sesi ini.'), findsOneWidget);
     expect(find.text('Pengulangan / latihan'), findsNothing);
     expect(find.text('Simpan jurnal'), findsNothing);
     expect(sent.map((o) => o.method), ['GET', 'GET']);
+  });
+
+  testWidgets('admin enters a named room and normalizes spaces', (tester) async {
+    await mount(tester,'admin');
+    await tap(tester,find.text('Rencanakan semester'));
+    await tap(tester,find.textContaining('Daftar ruang'));
+    await tap(tester,find.text('Tambah ruang'));
+    await tester.enterText(find.byType(TextFormField).first,' Aula   Utama ');
+    await tester.enterText(find.byType(TextFormField).last,'25');
+    await tester.pumpAndSettle();
+    await tap(tester,find.text('Tambah'));
+    expect(find.text('Aula Utama • 25 siswa'),findsOneWidget);
   });
 
   testWidgets('student opens assigned lesson and updates own journal', (tester) async {
@@ -297,6 +346,7 @@ void main() {
   testWidgets('rombel validates partitions and retains the weekday and position', (tester) async {
     await mount(tester, 'admin');
     await tap(tester, find.text('Rencanakan semester'));
+    await tester.scrollUntilVisible(find.textContaining('Rombel •'), 150);
     await tap(tester, find.textContaining('Rombel •'));
     await tap(tester, find.text('Selasa'));
     await tap(tester, find.text('Hadits'));

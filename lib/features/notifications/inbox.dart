@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 
 import '../../app/navigation/notification_navigation.dart';
 import '../../app/theme.dart';
+import '../../core/display_text.dart';
 import '../../shared/widgets/pkg_ui.dart';
 import '../../shared/motion/motion.dart';
 import 'notification_center.dart';
@@ -316,9 +317,9 @@ class _InboxState extends ConsumerState<_Inbox> with WidgetsBindingObserver {
                 if (row.important) const Text('★ Penting', style: TextStyle(fontWeight: FontWeight.bold)),
                 if (row.unread) Text('● Belum dibaca', style: TextStyle(color: colors.primary)),
               ]),
-              Text(row.title, style: theme.textTheme.titleMedium?.copyWith(
+              Text(displayText(row.title), style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: row.unread ? FontWeight.bold : FontWeight.w500)),
-              Text(row.body, style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
+              Text(displayText(row.body), style: theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant)),
               const SizedBox(height: 10),
               Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
                 Text(action, style: theme.textTheme.labelLarge?.copyWith(color: colors.primary)),

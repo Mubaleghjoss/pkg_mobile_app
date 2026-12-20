@@ -74,10 +74,10 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
     final percent = d['percent'];
     return Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (previous != null) Text('Pesan sebelumnya: $previous'),
+        if (previous != null) Text(displayText('Pesan sebelumnya: $previous')),
         Text(percent == null ? 'Belum dilaporkan' : 'Tersampaikan $percent%'),
-        if (staff && d['notes'] != null) Text('Catatan: ${d['notes']}'),
-        if (staff && d['handover'] != null) Text('Pesan berikutnya: ${d['handover']}'),
+        if (staff && d['notes'] != null) Text(displayText('Catatan: ${d['notes']}')),
+        if (staff && d['handover'] != null) Text(displayText('Pesan berikutnya: ${d['handover']}')),
         if (writable) ExpansionTile(tilePadding: EdgeInsets.zero,
           title: Text('Catat ${_positions[pos]} • ${_grade(grade)}'),
           children: [_Delivery(key: ValueKey('$generation-$grade-$pos'), data: d,
@@ -90,7 +90,8 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
   Widget student(Json s) {
     final presence = s['presence'];
     final name = '${s['name']} • ${_grade(s['grade'])}';
-    final targets = _items(report?['targets']).where((t) => t['grade'] == s['grade'] && t['key'] != null);
+    final targets = _items(report?['targets']).where((t) => t['grade'] == s['grade'] &&
+        t['key'] is String && (t['key'] as String).trim().isNotEmpty);
     final children = <Widget>[
       if (writable && presence == null && widget.lesson['date'] == _today)
         _Choice(key: ValueKey('presence-$generation-${s['student']}'),
@@ -100,17 +101,19 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
       for (final r in _items(s['ratings']))
         if (targets.where((t) => t['key'] == r['target']).firstOrNull case final Json target)
           Padding(padding: const EdgeInsets.all(8), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('${_positions[target['pos']]} • ${target['title']}'),
+            Text('${_positions[target['pos']]} • ${displayText(target['title'])}${_academicText(target,guide:false)}'),
             Text(r['rating'] == null ? 'Belum dinilai' : 'Nilai sesi ini: ${r['rating']}/5'),
-            if (operationsEnabled && r['tasks'] is List) ...[
-              ..._evidence(r, act: writable && r['assessment'] is String ? (task) => reload(save: () =>
+            if (operationsEnabled) ...[
+              ..._evidence(r, target:target, act: writable && r['tasks'] is List && r['assessment'] is String ? (task) => reload(save: () =>
                 widget.api.evidence(id, s['student'], r['target'], assessment:r['assessment'], task:task)) : null),
-              if (writable) _Rubric(title:'$name • ${target['title']}', submit:(values) => reload(save: () =>
+              if (writable && (r['tasks'] is List || target['rubric_guide'] is Json))
+                _Rubric(key:ValueKey((generation,s['student'],r['target'])),target:target,
+                  title:'$name • ${displayText(target['title'])}', submit:(values) => reload(save: () =>
                 widget.api.evidence(id, s['student'], r['target'], rubric:values))),
               if (writable && r['rating'] != null) const Text('Mengubah atau menghapus nilai mengganti daftar tugas.'),
             ],
             if (writable) _Choice(key: ValueKey('$generation-${s['student']}-${r['target']}'),
-              title: '$name • ${target['title']}',
+              title: '$name • ${displayText(target['title'])}',
               options: ['1', '2', '3', '4', '5', if (r['rating'] != null) 'Hapus'],
               submit: (value) => reload(save: () => widget.api.assess(id, s['student'], r['target'],
                 int.tryParse(value), verified: true))),

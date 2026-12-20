@@ -1,3 +1,5 @@
+import '../../../core/display_text.dart';
+
 /// Model Tugas PKG.
 ///
 /// Diverifikasi dari `GET /api/v1/tugas-pkg` (dengan `meta` ringkasan harian)
@@ -67,15 +69,15 @@ class TugasPkg {
 
   factory TugasPkg.fromJson(Map<String, dynamic> json) => TugasPkg(
         id: int.tryParse('${json['id']}') ?? 0,
-        nama: '${json['nama'] ?? ''}',
+        nama: displayText('${json['nama'] ?? ''}'),
         karakterLabel: _str(json['karakter_luhur_label']),
-        deskripsi: _str(json['deskripsi']),
+        deskripsi: _str(displayText('${json['deskripsi'] ?? ''}')),
         tanggalSelesai: DateTime.tryParse('${json['tanggal_selesai']}'),
         kategori: _str(json['kategori']),
-        kategoriLabel: _str(json['kategori_label']),
+        kategoriLabel: _str(displayText('${json['kategori_label'] ?? ''}')),
         poin: (json['poin'] as num?)?.toInt() ?? 0,
         jenisPenyelesaian: '${json['jenis_penyelesaian'] ?? 'ceklis'}',
-        targetTeks: _str(json['target_teks']),
+        targetTeks: _str(displayText('${json['target_teks'] ?? ''}')),
         targetKlik: (json['target_klik'] as num?)?.toInt(),
         proofRequirement: '${json['proof_requirement'] ?? 'optional'}',
         allowsPhotoProof: json['allows_photo_proof'] == true,

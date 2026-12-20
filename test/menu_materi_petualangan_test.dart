@@ -109,7 +109,13 @@ void main() {
   test('ApiConfig.webUrl memakai base URL aplikasi untuk halaman web', () {
     expect(ApiConfig.webUrl('/game-29-karakter'), '${ApiConfig.baseUrl}/game-29-karakter');
     expect(ApiConfig.webUrl('mobile-bridge/abc'), '${ApiConfig.baseUrl}/mobile-bridge/abc');
-    expect(ApiConfig.webUrl('https://contoh.test/x'), 'https://contoh.test/x');
+    const external = 'https://contoh.test/x';
+    expect(ApiConfig.webUrl(external), ApiConfig.staging ? '' : external);
+    if (ApiConfig.staging) {
+      const allowed = 'https://staging.pkgenerus.my.id/x';
+      expect(ApiConfig.webUrl(allowed), allowed);
+      expect(ApiConfig.webUrl('https://pkgenerus.my.id/x'), '');
+    }
   });
 }
 

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pkgenerus_app/core/api_config.dart';
 import 'package:pkgenerus_app/features/materi/data/materi.dart';
 import 'package:pkgenerus_app/features/materi/presentation/materi_pdf_reader_screen.dart';
 
@@ -14,35 +15,42 @@ void main() {
   });
 
   test(
-    'share URL production mengganti host emulator dengan HTTPS production',
+    'share URL emulator mengikuti batasan build dengan base production',
     () {
       final url = materiShareUrl(
         'http://10.0.2.2:8010/storage/materi/file.pdf',
         baseUrl: 'https://pkgenerus.my.id',
       );
 
-      expect(url, 'https://pkgenerus.my.id/storage/materi/file.pdf');
+      expect(url, ApiConfig.staging ? '' : 'https://pkgenerus.my.id/storage/materi/file.pdf');
       expect(url, isNot(contains('10.0.2.2')));
     },
   );
 
-  test('share URL production melengkapi URL relatif', () {
+  test('share URL relatif memakai origin staging atau base production', () {
     expect(
       materiShareUrl(
         '/storage/materi/file.pdf',
         baseUrl: 'https://pkgenerus.my.id',
       ),
-      'https://pkgenerus.my.id/storage/materi/file.pdf',
+      ApiConfig.staging
+          ? 'https://staging.pkgenerus.my.id/storage/materi/file.pdf'
+          : 'https://pkgenerus.my.id/storage/materi/file.pdf',
     );
   });
 
-  test('share URL lokal tetap lokal pada build emulator', () {
+  test('share URL lokal ditolak staging dan tetap lokal pada emulator', () {
     expect(
       materiShareUrl(
         'http://10.0.2.2:8010/storage/materi/file.pdf',
         baseUrl: 'http://10.0.2.2:8010',
       ),
-      'http://10.0.2.2:8010/storage/materi/file.pdf',
+      ApiConfig.staging ? '' : 'http://10.0.2.2:8010/storage/materi/file.pdf',
     );
+    if (ApiConfig.staging) {
+      const allowed = 'https://staging.pkgenerus.my.id/storage/materi/file.pdf';
+      expect(materiShareUrl(allowed), allowed);
+      expect(materiShareUrl('https://pkgenerus.my.id/storage/materi/file.pdf'), '');
+    }
   });
 }

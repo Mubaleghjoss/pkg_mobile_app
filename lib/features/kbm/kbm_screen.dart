@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:pdfrx/pdfrx.dart';
+
+import '../../core/display_text.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,10 +16,12 @@ import '../auth/application/auth_controller.dart';
 import 'kbm_api.dart';
 
 part 'planning.dart';
+part 'academic.dart';
 part 'room.dart';
 part 'duty.dart';
 part 'evidence.dart';
 part 'reports.dart';
+part 'reminders.dart';
 part 'group_rules.dart';
 
 DateTime get _wib => DateTime.now().toUtc().add(const Duration(hours: 7));
@@ -38,6 +45,8 @@ String _slot(Json row) {
   final visible = List<String>.from(row['grades'] ?? const []);
   final timing = [
     '${row['start_time']}–${row['end_time']} WIB',
+    if (row['room'] case {'name': final String name, 'capacity': final int capacity} when operationsEnabled)
+      'Ruang $name • maks. $capacity siswa',
     if (blocks.length == 1) '${_positions[blocks.single['pos']]}',
     if (blocks.isNotEmpty) '$duration menit',
     if (visible.isNotEmpty) visible.map(_grade).join(', '),
@@ -189,7 +198,7 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
               onPressed: busy ? null : () => run(ref.read(authControllerProvider.notifier).logout)),
           ],
         ),
-        body: SafeArea(child: reporting ? _Reports(api: api, month: month) : planning ? _Planning(api: api, close: back) : LayoutBuilder(builder: (_, size) => ListView(
+        body: SafeArea(child: _ReminderPanel(api: api, enabled: !locked, child: reporting ? _Reports(api: api, month: month) : planning ? _Planning(api: api, close: back) : LayoutBuilder(builder: (_, size) => ListView(
           key: ValueKey(detail?['id']), padding: pkgPagePadding(size.maxWidth, maxWidth: 760),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
@@ -214,7 +223,7 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
               _Journal(key: ValueKey(detail!['id']), api: api, row: detail!),
             ] else ...schedule(),
           ],
-        ))),
+        )))),
       ),
     );
   }
@@ -300,10 +309,10 @@ class _Timeline extends StatelessWidget {
   static String _unit(Json t) {
     final portion = t['portion'];
     return [
-      '${t['title']}', if (t['unit'] != null && t['unit'] != t['title']) '${t['unit']}',
+      displayText('${t['title']}'), if (t['unit'] != null && displayText('${t['unit']}') != displayText('${t['title']}')) displayText('${t['unit']}'),
       if (t['part'] != null) 'bagian ${t['part']}',
       if (portion is List && portion.length == 3) 'porsi ${portion[1] - portion[0]}/${portion[2]}',
-    ].join(' • ');
+    ].join(' • ') + _academicText(t, guide: t['key'] != null);
   }
 }
 
@@ -330,8 +339,8 @@ class _Lesson extends StatelessWidget {
       if (_items(row['positions']).isNotEmpty) _Timeline(row, room: room)
       else if (units.isEmpty) ListTile(title: Text(row['can_submit'] == false
           ? 'Belum ada target materi untuk sesi ini.' : 'Pengulangan / latihan'))
-      else for (final target in units) ListTile(title: Text('${_grade(target['grade'])} • ${target['title']}'),
-          subtitle: Text('${target['category']} • ${target['unit']}')),
+      else for (final target in units) ListTile(title: Text(displayText('${_grade(target['grade'])} • ${target['title']}')),
+          subtitle: Text(displayText('${target['category']} • ${target['unit']}') + _academicText(target, guide: target['key'] != null))),
     ]));
   }
 }

@@ -68,7 +68,8 @@ class ApiClientFactory {
               !(options.method == 'POST' && const {'/logout', '/change-password'}.contains(options.path)) &&
               (session.mustChangePassword || !switch (options.method) {
                 'POST' => options.path == '/refresh',
-                'GET' => duty || options.path == '/kbm/schedule' || options.path == '/kbm/reports' ||
+                'GET' => duty || ((ApiConfig.localQa || ApiConfig.staging) && options.path == '/kbm/reminders') ||
+                    options.path == '/kbm/schedule' || options.path == '/kbm/reports' ||
                     RegExp(r'^/kbm/sessions(?:/[\w-]+(?:/room)?)?$').hasMatch(options.path),
                 'PUT' => (duty && options.data is Map && (options.data as Map).length == 1 &&
                     const {'in', 'out'}.contains(options.data['action'])) || RegExp(r'^/kbm/sessions/[\w-]+/(room|journal)$').hasMatch(options.path),
