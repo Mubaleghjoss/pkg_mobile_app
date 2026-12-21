@@ -85,7 +85,8 @@ class _DutyState extends State<_Duty> with AutomaticKeepAliveClientMixin {
     widget.refresh();
   });
 
-  Widget emergency() => ExpansionTile(maintainState:true, title: const Text('Ganti guru darurat'), children: [
+  Widget emergency() => ExpansionTile(maintainState:true, tilePadding: EdgeInsets.zero,
+      title: const Text('Ganti guru darurat'), children: [
     const Text('Hanya sebelum sesi dan kegiatan dimulai. Server memeriksa bentrok dan batas mengajar.'),
     if (name(data!['main']) != null) SwitchListTile(title: const Text('Tukar dengan sesi lain'), value: swap, onChanged: busy ? null : (v) {
       setState(() { swap = v; teacher = null; other = null; checked = false; });
@@ -118,20 +119,36 @@ class _DutyState extends State<_Duty> with AutomaticKeepAliveClientMixin {
     super.build(context);
     final records = _items(data?['records']);
     final guru = widget.api.owner.isGuru;
-    return Column(children:[
+    final theme = Theme.of(context);
+    final main = guru ? null : name(data?['main']);
+    final active = records.where((r) => r['out'] == null).length;
+    return Card.filled(color: theme.colorScheme.surfaceContainer,
+      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children:[
+      Row(children: [
+        Icon(Icons.badge_outlined, color: theme.colorScheme.primary),
+        const SizedBox(width: 8),
+        Expanded(child: Semantics(header: true, child: Text(guru ? 'Tugas mengajar' : 'Penugasan guru',
+            style: theme.textTheme.titleSmall))),
+      ]),
       if (busy) const LinearProgressIndicator(),
-      if (message != null) Text(message!),
+      if (message != null) Semantics(liveRegion: true, child: Text(message!)),
       if (data == null && !busy) TextButton(onPressed:widget.refresh, child:const Text('Tugas belum tersedia • kembali ke jadwal')),
       if (data != null) ...[
-        for (final r in records) Text('${guru ? 'Tugas' : name(r['teacher']) ?? 'Guru'} • Masuk ${r['in']} WIB • Keluar ${r['out'] ?? '—'}'),
+        if (main != null) Text('Guru utama: $main'),
+        if (!guru) Text(records.isEmpty ? 'Belum ada catatan masuk.' :
+            '$active tugas terbuka • ${records.length - active} selesai'),
+        for (final r in records) Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text('${guru ? 'Tugas' : name(r['teacher']) ?? 'Guru'} • Masuk ${r['in']} WIB • Keluar ${r['out'] ?? '—'}')),
         if (guru && records.firstOrNull?['out'] == null) ...[
           Text(records.isEmpty ? 'Masuk saat sesi berlangsung • waktu server WIB' : 'Catat keluar sebelum berganti akun atau mengubah konfirmasi.'),
-          OutlinedButton(onPressed:busy ? null : () => punch(records.isNotEmpty),
-            child:Text(records.isEmpty ? 'Masuk tugas' : 'Keluar tugas')),
+          FilledButton.tonalIcon(onPressed:busy ? null : () => punch(records.isNotEmpty),
+            icon: Icon(records.isEmpty ? Icons.login : Icons.logout),
+            label:Text(records.isEmpty ? 'Masuk tugas' : 'Keluar tugas')),
         ],
         if (!guru && records.isEmpty && data!['main'] != null &&
             DateTime.parse('${widget.lesson['date']}T${widget.lesson['start_time']}+07:00').isAfter(DateTime.now())) emergency(),
       ],
-    ]);
+    ])));
   }
 }

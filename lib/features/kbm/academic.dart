@@ -32,7 +32,8 @@ class _AcademicFormState extends State<_AcademicForm> {
   Widget field(String key, String label, int limit, {bool number = false}) => TextFormField(
     initialValue: values[key]?.toString(), maxLength: limit,
     keyboardType: number ? TextInputType.number : TextInputType.text,
-    decoration: InputDecoration(labelText: label),
+    decoration: InputDecoration(label: Text(label, maxLines: 3),
+      floatingLabelBehavior: FloatingLabelBehavior.always),
     onChanged: (text) => setState(() {
       values[key] = number ? (RegExp(r'^\d+$').hasMatch(text) ? int.tryParse(text) : null)
           : key == 'name' ? roomName(text) : text.trim();
@@ -43,13 +44,15 @@ class _AcademicFormState extends State<_AcademicForm> {
   Widget build(BuildContext context) {
     final target = widget.target;
     final valid = target == null ? validInventory([...widget.inventory,values]) : validReference(values,target);
-    return AlertDialog(scrollable:true, title:Text(target == null ? 'Tambah ruang' : 'Rujukan manual'),
-      content:Column(mainAxisSize:MainAxisSize.min,children:[
+    return AlertDialog(scrollable:true, insetPadding: const EdgeInsets.all(16),
+      title:Text(target == null ? 'Tambah ruang' : 'Rujukan manual'),
+      content:Column(mainAxisSize:MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children:[
         if (target == null) ...[
           field('name','Nama ruang yang unik',60),
           field('capacity','Kapasitas (1–1.000)',4,number:true),
         ] else ...[
-          Text(displayText(target['title'])),
+          Card.filled(child: Padding(padding: const EdgeInsets.all(12), child: Text(
+            'Target PPG • ${displayText(target['title'])}', style: Theme.of(context).textTheme.titleSmall))),
           const Text('Belum diverifikasi. Berlaku untuk semua bagian target. Isi sesuai sumber, jangan menebak.'),
           field('source','Judul sumber / edisi',160),
           field('context','Surat, kitab atau buku',100),

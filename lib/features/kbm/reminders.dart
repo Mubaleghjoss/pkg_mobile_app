@@ -80,7 +80,8 @@ class _ReminderPanelState extends State<_ReminderPanel> {
 
   Widget entry(Json r) {
     final contact = r['action'] == 'contact';
-    return ListTile(
+    return Card.outlined(margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: ListTile(
       title: Text('${r['name']} • ${_grade(r['grade'])}\n${displayText(r['title'])}'),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('${followUpLabels[r['kind']] ?? 'Tindak lanjut'} • ${r['task'] == null ? 'Saran' : 'Tugas sesi ${r['date']}'}'),
@@ -105,28 +106,43 @@ class _ReminderPanelState extends State<_ReminderPanel> {
           ]),
         ],
       ]),
-    );
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
     if (listener == null) return widget.child;
-    final lateCount = feed.where((r) => r['overdue'] == true).length;
-    final upcoming = feed.where((r) => r['timing'] == 'upcoming').length;
+    const titles = {'late': 'Terlambat', 'today': 'Hari ini', 'upcoming': 'Mendatang'};
+    final groups = <String, List<Json>>{
+      for (final key in titles.keys)
+        if (window == 'all' || window == key || window == 'due' && key != 'upcoming') key: [],
+    };
+    for (final row in feed) {
+      groups[row['timing']]!.add(row);
+    }
+    final counts = groups.entries.map((g) => '${g.value.length} ${titles[g.key]!.toLowerCase()}');
+    final filtered = state != 'all' || student != null;
     final label = busy ? 'Memuat pengingat…' : error != null ? 'Pengingat tidak tersedia' :
-        'Pengingat • ${feed.length - lateCount - upcoming} hari ini • $lateCount terlambat${upcoming > 0 ? ' • $upcoming mendatang' : ''}';
+        '${filtered ? 'Pengingat terfilter' : 'Pengingat'} • ${counts.join(' • ')}';
+    final tasks = feed.where((r) => r['task'] != null).length;
+    final items = <Json>[for (final group in groups.values) ...group];
+    final theme = Theme.of(context);
     return Column(children: [
-      Row(children: [
-        Expanded(child: TextButton.icon(onPressed: () => setState(() => expanded = !expanded),
+      Material(color: theme.colorScheme.surfaceContainerLow, child: Row(children: [
+        Expanded(child: Semantics(expanded: expanded, child: TextButton.icon(
+          onPressed: () => setState(() => expanded = !expanded),
           icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
-          label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis))),
+          label: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis)))),
         IconButton(tooltip: 'Perbarui pengingat', onPressed: busy ? null : () => refresh(), icon: const Icon(Icons.sync)),
-      ]),
+      ])),
       if (expanded) Flexible(child: ListView.builder(
-        itemCount: feed.length + 1,
+        itemCount: items.length + 1,
         itemBuilder: (_, i) => i == 0 ? Padding(padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(error ?? notice ?? 'Lintas sesi • di luar filter laporan dan jadwal'),
+            if (error != null || notice != null) Semantics(liveRegion: true, child: Text(error ?? notice!)),
+            Text('Lintas sesi • di luar filter laporan dan jadwal', style: theme.textTheme.bodySmall),
+            if (!busy && error == null) Text('${feed.length} pengingat • $tasks tugas • ${feed.length - tasks} saran',
+                style: theme.textTheme.titleSmall),
             ExpansionTile(title: Text(api.owner.kbmRole == 'teacher' ? 'Prioritas Pamong' : 'Filter pengingat'),
               subtitle: Text('${windows[window]} • ${states[state]}'), children: [
                 filters(windows, window, (v) => window = v),
@@ -134,7 +150,15 @@ class _ReminderPanelState extends State<_ReminderPanel> {
               ]),
             if (student != null) TextButton(onPressed: busy ? null : () { student = null; refresh(); }, child: const Text('Semua siswa')),
             if (!busy && feed.isEmpty && error == null) const Text('Tidak ada pengingat untuk pilihan ini.'),
-          ])) : entry(feed[i-1]),
+          ])) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (i == 1 || items[i-2]['timing'] != items[i-1]['timing'])
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: Semantics(header: true, child: Text(
+                  '${titles[items[i-1]['timing']]} • ${groups[items[i-1]['timing']]!.length}',
+                  style: theme.textTheme.titleSmall?.copyWith(color: items[i-1]['timing'] == 'late'
+                      ? theme.colorScheme.error : theme.colorScheme.primary)))),
+            entry(items[i-1]),
+          ]),
       )),
       if (focus != null) TextButton(onPressed: () => setState(() => focus = null), child: const Text('Tutup rekap pengingat')),
       Expanded(child: focus == null ? widget.child : _Reports(key: ObjectKey(focus), api: api, month: 1, focus: focus)),

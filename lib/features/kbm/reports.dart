@@ -1,5 +1,20 @@
 part of 'kbm_screen.dart';
 
+// A missing denominator is not zero progress. Keep the counts visible in text.
+Widget _kbmProgress(String label, Object? count, Object? total) {
+  if (count is! num || total is! num || !count.isFinite || !total.isFinite ||
+      total <= 0 || count < 0 || count > total) {
+    return const SizedBox.shrink();
+  }
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: LinearProgressIndicator(
+      value: count / total, minHeight: 6, borderRadius: BorderRadius.circular(6),
+      semanticsLabel: label, semanticsValue: '${(100 * count / total).round()}%',
+    ),
+  );
+}
+
 class ParentKbmReport extends ConsumerWidget {
   const ParentKbmReport({super.key});
 
@@ -112,7 +127,8 @@ class _ReportsState extends State<_Reports> {
     await load(learner: sameTerm || api.owner.kbmRole == 'admin' || !api.canViewContext ? student : null);
   }
 
-  String number(num value) => value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '').replaceAll('.', ',');
+  String number(Object? value) => value is num && value.isFinite
+      ? value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '').replaceAll('.', ',') : '—';
 
   String teaching(Json m) {
     final delivered = m['delivered_grade_minutes'];
@@ -122,21 +138,31 @@ class _ReportsState extends State<_Reports> {
 
   String scores(Json m) {
     final mean = m['mastery_mean'];
-    final coverage = m['coverage'];
+    final ratio = m['coverage'];
+    final coverage = ratio is num && ratio >= 0 && ratio <= 1 ? ratio : null;
     return 'Penguasaan: ${mean == null ? 'belum dinilai' : '${number(mean)}/5'}\n'
-        'Cakupan: ${coverage == null ? '—' : '${number(coverage * 100)}%'} (${m['assessed']}/${m['possible']})';
+        'Cakupan: ${coverage == null ? '—' : '${number(coverage * 100)}%'} (${number(m['assessed'])}/${number(m['possible'])})';
   }
 
   String suggestions(Json m) => 'Remedial ${m['remedial']} • Giliran ${m['rotation']} • '
       'Deres hafalan jatuh tempo ${m['murojaah']} • Terlambat ${m['overdue']}';
 
-  Widget competency(Json d) => Card(child: ListTile(
-    title: Text('${displayText(d['title'])} • ${_positions[d['pos']] ?? 'Kompetensi'}'),
-    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children:[
-      Text('${d['first']} – ${d['last']}\n'
+  Widget assessment(Json m, String scope) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(scores(m), style: Theme.of(context).textTheme.titleSmall),
+      _kbmProgress('Cakupan penilaian • $scope', m['assessed'], m['possible']),
+    ],
+  );
+
+  Widget competency(Json d) => Card.outlined(child: Padding(
+    padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children:[
+      Text('${displayText(d['title'])} • ${_positions[d['pos']] ?? 'Kompetensi'}',
+        style: Theme.of(context).textTheme.titleSmall),
+      if (d['first'] != null && d['last'] != null) Text('${d['first']} – ${d['last']}'),
+      Text(
           '${d['rating'] == null ? 'Belum dinilai' : 'Nilai ${d['rating']}/5'}'
           '${d['rated'] == null ? '' : ' • ${d['rating'] == null ? 'dihapus ' : ''}${d['rated']}'}\n'
-          'Saran: ${followUpLabels[d['action']] ?? 'Tindak lanjut'} • ${d['due']}${d['overdue'] == true ? ' • Terlambat' : ''}'),
+          'Saran: ${followUpLabels[d['action']] ?? 'Tindak lanjut'} • ${d['due'] ?? '—'}${d['overdue'] == true ? ' • Terlambat' : ''}'),
       if (operationsEnabled) ...[
         if (_academicText(d,guide:d['rubric'] == null).isNotEmpty)
           Text(_academicText(d,guide:d['rubric'] == null).trim()),
@@ -154,14 +180,18 @@ class _ReportsState extends State<_Reports> {
     Widget review(Json version) {
       final snapshot = version['summary'];
       final verified = version['status'] == 'verified';
-      return ExpansionTile(title:Text(verified ? 'Rapor terverifikasi' : 'Tinjau draf rapor'),
+      return Card.filled(child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+        childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        title:Text(verified ? 'Rapor terverifikasi' : 'Tinjau draf rapor'),
         subtitle:Text(verified ? 'Salinan tetap • bisa berbeda dari hasil terkini' : 'Belum terlihat oleh siswa dan orang tua'),
         children:[
           if (version['version'] != null) Text('Versi ${version['version']}'),
           if (verified && version['version'] != null)
             OutlinedButton(onPressed: busy ? null : () => view(key, version['id']), child: const Text('Buka PDF resmi')),
           Text('${snapshot['student']['name']} • ${_grade(snapshot['student']['grade'])}\n${snapshot['from']} – ${snapshot['to']}'),
-          Text(scores(snapshot['student'])), Text(suggestions(snapshot['student'])),
+          assessment(snapshot['student'], 'Rapor semester'), Text(suggestions(snapshot['student'])),
           for (final d in _items(snapshot['details'])) competency(d),
           if (admin && !verified) ...[
             const _Warning('Permanen: setelah terbit, perubahan harus melalui versi koreksi baru.'),
@@ -170,7 +200,7 @@ class _ReportsState extends State<_Reports> {
             FilledButton(onPressed:reviewed && !busy ? () => save(id:version['id']) : null,
               child:const Text('Verifikasi dan terbitkan')),
           ],
-        ]);
+        ]));
     }
     return [
       if (card != null) review(card)
@@ -224,6 +254,8 @@ class _ReportsState extends State<_Reports> {
     final details = _items(result['details'])..sort((a, b) => (a['due'] as String).compareTo(b['due']));
     final duties = _items(result['duties']);
     final groups = _items(result['groups']);
+    final byGrade = _items(result['grades']).where((g) => grades.contains(g['grade']) &&
+        roster.any((s) => s['grade'] == g['grade']));
     return [
       Text('${result['from']} – ${result['to']} • WIB'),
       if (roster.length == 1) PkgSectionTitle('${roster.single['name']} • ${_grade(roster.single['grade'])}'),
@@ -248,9 +280,14 @@ class _ReportsState extends State<_Reports> {
         else if (student != null) const Text('Aktivitas terverifikasi belum tersedia.'),
         ...semester(result, roster.single),
       ],
-      Card(child: ListTile(title: Text(teaching(m)), subtitle: Text(scores(m)))),
-      Text('Saran per ${result['as_of']} • bukan ketetapan'),
-      Text(suggestions(m)),
+      Card.filled(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          assessment(m, 'Periode terpilih'),
+          Text(teaching(m)),
+          const Divider(),
+          Text('Saran per ${result['as_of']} • bukan ketetapan', style: Theme.of(context).textTheme.titleSmall),
+          Text(suggestions(m)),
+        ]))),
       if (result['unmapped'] != 0) Text('${result['unmapped']} sesi tanpa durasi pos tidak dihitung.'),
       const ExpansionTile(title: Text('Cara membaca laporan'), children: [Padding(padding: EdgeInsets.all(12), child: Text(
         'Menit-kelas dijumlahkan per kelas, bukan waktu ruang. Rencana termasuk sesi mendatang. '
@@ -263,16 +300,22 @@ class _ReportsState extends State<_Reports> {
         if (details.isEmpty) const Text('Belum ada kompetensi dari sesi selesai.'),
         for (final d in details) competency(d),
       ],
-      if (groups.isNotEmpty) ExpansionTile(title: const Text('Kelas, rombel & pos'), children: [
-        for (final g in _items(result['grades'])) ListTile(title: Text(_grade(g['grade'])),
-          subtitle: Text('${teaching(g)}\n${scores(g)}')),
+      if (groups.isNotEmpty || byGrade.isNotEmpty) ExpansionTile(title: const Text('Kelas, rombel & pos'), children: [
+        for (final g in byGrade) Card.outlined(child: ListTile(title: Text(_grade(g['grade'])),
+          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            assessment(g, _grade(g['grade'])), Text(teaching(g)),
+          ]))),
         for (final g in groups) ListTile(title: Text('${_grade(g['group'])} • ${_grade(g['grade'])} • ${_positions[g['pos']]}'),
           subtitle: Text(teaching(g))),
       ]),
       if (duties.isNotEmpty && const {'admin','guru'}.contains(widget.api.owner.kbmRole))
         ExpansionTile(title: const Text('Penugasan • bukan presensi'), children: [
-          for (final d in duties) ListTile(title: Text('${d['name'] ?? 'Guru'} • Jadwal ${number(d['hours'])} jam'),
-            subtitle:operationsEnabled && d['actual_seconds'] is int ? Text('Tugas selesai: ${number(d['actual_seconds']/3600)} jam • sesuai perhitungan server') : null),
+          for (final d in duties) Card.outlined(child: ListTile(
+            title: Text('${d['name'] ?? 'Guru'} • Jadwal ${number(d['hours'])} jam'),
+            subtitle: !operationsEnabled ? null : Text(d['actual_seconds'] is int
+                ? 'Tugas selesai: ${number(d['actual_seconds']/3600)} jam • sesuai perhitungan server'
+                : 'Durasi tugas selesai belum tersedia.'),
+          )),
         ]),
       if (roster.length > 1) ...[
         const PkgSectionTitle('Pilih siswa'),

@@ -59,6 +59,29 @@ class _PlanningState extends State<_Planning> {
   final uuid = TextEditingController();
   List<Json>? catalog;
   Json? draft;
+  int? teacherGap;
+  int savedPage = 1;
+  ({List<Json> records, bool more})? saved;
+  bool listFailed = false;
+
+  void hideSaved() => setState(() => saved = null);
+  void showGap(int? index) => setState(() => teacherGap = index);
+
+  void loadSaved(int page) => run(() async {
+    listFailed = false;
+    try {
+      saved = await widget.api.savedDrafts(page);
+      savedPage = page;
+    } catch (_) {
+      saved = null;
+      listFailed = true;
+    }
+  });
+
+  // Blade forms can store validated minute values as numeric strings.
+  Map<String, int> readMinutes(Map values) => {
+    for (final pos in _positions.keys) pos: int.parse('${values[pos]}'),
+  };
   String? error;
   bool busy = false, reviewed = false, attempted = false;
   String get time => start == null ? 'Pilih jam mulai' : '${_two(start!.hour)}:${_two(start!.minute)}';
@@ -140,12 +163,12 @@ class _PlanningState extends State<_Planning> {
       final parts = (result['start_time'] as String).split(':');
       start = TimeOfDay(hour: int.parse(parts.first), minute: int.parse(parts[1]));
       excluded..clear()..addAll(List<String>.from(result['excluded_dates']));
-      minutes.addAll(result['minutes'] is Map ? Map<String,int>.from(result['minutes']) : {for (final pos in _positions.keys) pos: 30});
+      minutes.addAll(result['minutes'] is Map ? readMinutes(result['minutes']) : {for (final pos in _positions.keys) pos: 30});
       groups.clear();
       if (result['groups'] is Map) groups.addAll(Map<String,String>.from(result['groups']));
       overrides.clear();
       for (final item in _items(result['overrides'])) {
-        overrides[item['date']] = Map<String,int>.from(item['minutes']);
+        overrides[item['date']] = readMinutes(item['minutes']);
       }
       mapping.clear();
       if (result['material_pos'] is Map) mapping.addAll(Map<String,String>.from(result['material_pos']));
@@ -155,6 +178,9 @@ class _PlanningState extends State<_Planning> {
         if (ids is List) selected[g] = List<String>.from(ids);
       }
     }
+    saved = null;
+    listFailed = false;
+    teacherGap = null;
     draft = result;
     reviewed = false;
     attempted = false;
@@ -169,6 +195,7 @@ class _PlanningState extends State<_Planning> {
       throw const KbmError('Versi baru belum tersedia. Periksa kembali draf.');
     }
     uuid.text = next['id'];
+    teacherGap = null;
     draft = next;
   });
 
@@ -179,7 +206,10 @@ class _PlanningState extends State<_Planning> {
     final pinned = pins is Map && pins.containsKey(slot);
     final teachers = _items(draft!['teachers']);
     final targets = _items(lesson['targets']).where((t) => t['piece'] != null);
-    return ExpansionTile(title: Text(pinned ? 'Guru dikunci • ubah penugasan & target' : 'Atur guru & target'), children: [
+    return ExpansionTile(
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      title: Text(pinned ? 'Guru dikunci • ubah penugasan & target' : 'Atur guru & target',
+          style: Theme.of(context).textTheme.labelLarge), children: [
       const Text('Pilihan belum tentu tersedia. Setiap perubahan membuat UUID baru. Periksa bentrok dan beban mengajar.'),
       if (operationsEnabled && rooms.isNotEmpty) ...[
         if (locks is Map && locks.containsKey(slot)) TextButton(
@@ -217,13 +247,10 @@ class _PlanningState extends State<_Planning> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, size) => ListView(
-    key: ValueKey((step, draft?['id'])), padding: pkgPagePadding(size.maxWidth, maxWidth: 760),
+    key: ValueKey((step, draft?['id'], teacherGap)), padding: pkgPagePadding(size.maxWidth, maxWidth: 760),
     keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
     children: [
-      PkgStagger(index: 0, id: 'step-$step', child: PkgHero(
-        leading: const Icon(Icons.event_note, size: 32),
-        title: const ['Periode & libur', 'Materi PPG', 'Tinjau jadwal'][step],
-        subtitle: 'Langkah ${step + 1} dari 3 • KBM 2027')),
+      PkgStagger(index: 0, id: 'step-$step', child: _PlanHeader(step)),
       if (busy) const LinearProgressIndicator(),
       if (error != null) _Warning(error!),
       if (step == 0) ...period(),
@@ -234,13 +261,20 @@ class _PlanningState extends State<_Planning> {
 
   List<Widget> period() => [
     const Text('Senin, Selasa, Jumat • 90 menit per malam'),
+    const SizedBox(height: 8),
     Wrap(spacing: 8, children: [for (final sem in [2, 1]) ChoiceChip(
       label: Text(sem == 2 ? 'Sem 2 • Jan–Jun' : 'Sem 1 • Jul–Des'), selected: semester == sem,
       onSelected: busy || semester == sem ? null : (_) => setState(() {
         semester = sem; groups.clear(); excluded.clear(); overrides.clear(); mapping.clear(); selected.clear(); error = null;
       }))]),
-    ListTile(leading: const Icon(Icons.schedule), title: Text(time), subtitle: const Text('18:00–22:29 WIB'),
-      onTap: busy ? null : pickTime),
+    Text('Ganti semester menghapus aturan, tanggal khusus, libur dan materi.',
+        style: Theme.of(context).textTheme.bodySmall),
+    const SizedBox(height: 12),
+    Card.filled(child: ListTile(leading: const Icon(Icons.schedule), title: Text(time),
+      subtitle: const Text('18:00–22:29 WIB'), trailing: const Icon(Icons.chevron_right),
+      onTap: busy ? null : pickTime)),
+    const SizedBox(height: 12),
+    const PkgSectionTitle('Pembagian waktu'),
     ExpansionTile(title: Text('Durasi pos • ${minutes.values.join(' / ')} menit'),
       subtitle: const Text('Al-Qur’an • Hadits • Lainnya'), children: [duration(minutes)]),
     for (final item in overrides.entries) ExpansionTile(key: ValueKey(item.key), initiallyExpanded: true,
@@ -248,6 +282,8 @@ class _PlanningState extends State<_Planning> {
         TextButton(onPressed: busy ? null : () => setState(() => overrides.remove(item.key)), child: const Text('Gunakan durasi biasa'))]),
     TextButton(onPressed: busy || !ready ? null : addOverride, child: const Text('Atur durasi tanggal tertentu')),
     if (!ready) const _Warning('Periksa durasi tiap tanggal.'),
+    const SizedBox(height: 12),
+    const PkgSectionTitle('Pengaturan kelas'),
     if (operationsEnabled) ExpansionTile(title: Text('Kapasitas per rombel${capacity.isEmpty ? ' (opsional)' : ': $capacity'}'),
       children: [TextFormField(initialValue:capacity, enabled:!busy, keyboardType:TextInputType.number,
         decoration:InputDecoration(labelText:'Batas siswa • kosongkan jika tidak dibatasi', errorText:validCapacity ? null : 'Isi 1–1.000'),
@@ -260,14 +296,20 @@ class _PlanningState extends State<_Planning> {
       TextButton(onPressed:busy || rooms.length >= 60 ? null : addRoom,child:const Text('Tambah ruang')),
     ]),
     _GroupRules(key: ValueKey(semester), plan: this),
-    const Text('Ganti semester menghapus aturan, tanggal khusus, libur dan materi.'),
+    const SizedBox(height: 12),
+    const PkgSectionTitle('Tanggal libur'),
     Wrap(spacing: 6, children: [for (final day in excluded.toList()..sort()) InputChip(
       label: Text(_date(day)), onDeleted: busy ? null : () => setState(() => excluded.remove(day)))]),
     OutlinedButton.icon(onPressed: busy ? null : holiday, icon: const Icon(Icons.event_busy), label: const Text('Tambah libur')),
+    const SizedBox(height: 16),
+    if (start == null) const Text('Pilih jam mulai di atas untuk melanjutkan.', textAlign: TextAlign.center),
     FilledButton(onPressed: busy || start == null || !ready || !validCapacity ? null : materials, child: const Text('Pilih materi PPG')),
     const Divider(height: 32),
+    const PkgSectionTitle('Lanjutkan draf'),
+    const SizedBox(height: 8),
     TextField(controller: uuid, enabled: !busy, decoration: const InputDecoration(labelText: 'UUID draf tersimpan')),
     TextButton(onPressed: busy ? null : () => preview(reopen: true), child: const Text('Buka kembali draf')),
+    if (widget.api.canListDrafts) _SavedDrafts(this),
   ];
 
   List<Widget> selection() {
@@ -275,25 +317,36 @@ class _PlanningState extends State<_Planning> {
     final options = {for (final item in catalog!) item['id'] as String: item};
     return [
       const Text('Tambahan opsional setelah target terstruktur. Pilih sesuai urutan belajar, maksimal 100 per kelas.'),
-      const Text('Pos berlaku untuk materi yang sama di semua kelas. Referensi saja tidak dinilai.'),
-      Wrap(spacing: 6, children: [for (final g in grades) ChoiceChip(
+      const SizedBox(height: 12),
+      const PkgSectionTitle('Pilih kelas'),
+      Wrap(spacing: 6, runSpacing: 4, children: [for (final g in grades) ChoiceChip(
         label: Text('${_grade(g)} • ${selected[g]?.length ?? 0}'), selected: grade == g,
         onSelected: busy ? null : (_) => setState(() => grade = g))]),
-      for (final (i, id) in ids.indexed) Card(child: ListTile(
-        title: Text(displayText('${i + 1}. ${options[id]?['title'] ?? 'Tidak aktif • hapus materi ini'}')),
-        subtitle: DropdownButton<String>(isExpanded: true, value: mapping[id] ?? '',
+      const SizedBox(height: 12),
+      PkgSectionTitle('Pilihan ${_grade(grade)} • ${ids.length}/100'),
+      Text('Pos berlaku untuk materi yang sama di semua kelas. Referensi saja tidak dinilai.',
+          style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 8),
+      for (final (i, id) in ids.indexed) Card(child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(displayText('${i + 1}. ${options[id]?['title'] ?? 'Tidak aktif • hapus materi ini'}')),
+        DropdownButton<String>(isExpanded: true, value: mapping[id] ?? '',
           items: [const DropdownMenuItem(value: '', child: Text('Referensi saja')),
             for (final p in _positions.entries) DropdownMenuItem(value: p.key, child: Text(p.value))],
           onChanged: busy ? null : (pos) => setState(() {
             if (pos == '') { mapping.remove(id); } else { mapping[id] = pos!; }
           })),
-        trailing: IconButton(tooltip: 'Hapus pilihan', icon: const Icon(Icons.remove_circle_outline),
-            onPressed: busy ? null : () => setState(() => ids.removeAt(i))),
-        leading: IconButton(tooltip: 'Naikkan urutan', icon: const Icon(Icons.arrow_upward),
-            onPressed: busy || i == 0 ? null : () => setState(() => ids.insert(i - 1, ids.removeAt(i)))),
-      )),
+        Wrap(alignment: WrapAlignment.end, children: [
+          IconButton(tooltip: 'Naikkan urutan', icon: const Icon(Icons.arrow_upward),
+              onPressed: busy || i == 0 ? null : () => setState(() => ids.insert(i - 1, ids.removeAt(i)))),
+          IconButton(tooltip: 'Hapus pilihan', icon: const Icon(Icons.remove_circle_outline),
+              onPressed: busy ? null : () => setState(() => ids.removeAt(i))),
+        ]),
+      ]))),
       FilledButton(onPressed: busy ? null : () => preview(), child: const Text('Buat draf baru & tinjau')),
       TextButton(onPressed: busy ? null : () => setState(() { step = 0; error = null; }), child: const Text('Ubah periode')),
+      const Divider(height: 24),
       const PkgSectionTitle('Katalog PPG'),
       if (options.isEmpty) const Text('Tidak ada tambahan materi aktif.'),
       for (final entry in options.entries) CheckboxListTile(value: ids.contains(entry.key),
@@ -305,18 +358,16 @@ class _PlanningState extends State<_Planning> {
     ];
   }
 
-  List<Widget> review() {
-    final data = draft!;
-    final sessions = rows(data['sessions']);
+  List<Widget> overview(Json data, List<Json> sessions, int missing) {
     final published = data['status'] == 'published';
-    final locks = data['room_locks'];
-    final seen = <String>{};
-    final dates = {for (final s in sessions) if (s['editable'] == true) s['date'] as String}.toList()..sort();
     return [
-      Text('Semester $semester • $time WIB • ${sessions.length} sesi • ${excluded.length} libur'),
+      _DraftSummary(uuid.text, [
+        'Semester $semester', '$time WIB', '${sessions.length} sesi', '${excluded.length} libur',
+      ]),
+      if (!published && missing > 0)
+        OutlinedButton(onPressed: busy ? null : () => showGap(0),
+          child: Text('Tinjau $missing sesi tanpa guru')),
       if (excluded.isNotEmpty) Text(excluded.map(_date).join(', ')),
-      const Text('Salin UUID untuk membuka draf ini kembali:'),
-      SelectableText(uuid.text),
       if (operationsEnabled && data['coverage'] is Json)
         _Coverage(this, data['coverage'], sessions, editable: !published && !attempted, key: ValueKey(uuid.text)),
       if (published) ...[
@@ -326,13 +377,33 @@ class _PlanningState extends State<_Planning> {
         if (!attempted) TextButton(onPressed: busy ? null : () => revise(), child: const Text('Hitung ulang dengan kunci')),
         if (groups.isNotEmpty) Text(groups.entries.map((e) => '${_scopeLabel(e.key)}: ${e.value}').join('\n')),
         if (!KbmApi.complete(data)) const _Warning('Draf belum lengkap. Perbaiki kekurangan dan buat draf baru.'),
-        for (final gap in data['gaps']) Text('• $gap'),
+        if ((data['gaps'] as List).isNotEmpty) _PlanGaps(data['gaps']),
         if (attempted && !busy) const _Warning('Periksa status melalui UUID. Untuk konflik, buat dan tinjau draf baru.'),
         TextButton(onPressed: busy ? null : () => setState(() { step = 0; error = null; }),
             child: const Text('Kembali ke pengaturan • tanpa kunci')),
       ],
+      const Divider(height: 24),
       const PkgSectionTitle('Penugasan & target'),
-      for (final lesson in sessions) ...[
+    ];
+  }
+
+  List<Widget> review() {
+    final data = draft!;
+    final sessions = rows(data['sessions']);
+    final published = data['status'] == 'published';
+    final missing = sessions.where((s) => '${s['teacher'] ?? ''}'.trim().isEmpty).toList();
+    final index = teacherGap;
+    final visible = index == null ? sessions : [missing[index]];
+    final locks = data['room_locks'];
+    final seen = <String>{};
+    final dates = {for (final s in sessions) if (s['editable'] == true) s['date'] as String}.toList()..sort();
+    return [
+      if (index == null) ...overview(data, sessions, missing.length)
+      else _TeacherGapNav(this, missing.length, index),
+      for (final lesson in visible) ...[
+        if (index != null && (lesson['editable'] != true || lesson['slot'] == null || attempted))
+          const Text('Sesi ini hanya dapat ditinjau.'),
+        const SizedBox(height: 12),
         if (operationsEnabled && lesson['headcount'] is int)
           Text('Siswa aktif: ${lesson['headcount']}${data['capacity'] == null ? '' : '/${data['capacity']}'}'),
         if (operationsEnabled && rooms.isNotEmpty)
@@ -342,7 +413,8 @@ class _PlanningState extends State<_Planning> {
           Text('Saran: gabung dengan ${_grade(lesson['merge_with'])}. Ubah rombel dan buat draf baru; tidak otomatis.'),
         _Lesson(lesson, key: lesson['slot'] == null ? null : ValueKey(lesson['slot']),
         controls: !published && !attempted && lesson['editable'] == true && lesson['slot'] != null ? Builder(builder: (_) => edits(lesson, dates)) : null),
-        if (operationsEnabled && !published && !attempted)
+        if (operationsEnabled && !published && !attempted &&
+            (index == null || lesson['editable'] == true && lesson['slot'] != null))
           for (final t in _items(lesson['targets'])) if (academicTarget(t) && seen.add(t['key']))
             TextButton(onPressed:busy ? null : () => reference(t),
               child:Text('Atur rujukan • ${_grade(t['grade'])} • ${displayText(t['title'])}')),

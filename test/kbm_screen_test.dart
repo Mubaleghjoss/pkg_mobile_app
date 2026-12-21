@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pkgenerus_app/app/providers.dart';
@@ -23,7 +24,7 @@ void main() {
   bool offline = false;
   double scale = 1;
   setUp(() { offline = false; scale = 1; });
-  Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false, bool short = false, bool phase = false}) async {
+  Future<void> mount(WidgetTester tester, String role, {bool locked = false, bool preplan = false, bool linked = false, bool short = false, bool phase = false, bool crowded = false}) async {
     const target = {'grade': 'smp_7', 'pos': 'quran', 'key': 'k', 'title': 'Mad'};
     final row = <String, dynamic>{...lesson, if (preplan) 'can_submit': false,
       if (preplan) 'room':{'name':'Barat','capacity':24},
@@ -91,13 +92,16 @@ void main() {
         '/kbm/sessions/$id' => row,
         '/kbm/drafts/$id' || '/kbm/drafts' => {'id': o.method == 'GET' ? id : '22345678-1234-1234-1234-123456789012',
           'status': 'draft', 'publishable': true, 'semester': 2,
-          'start_time': '19:30', 'excluded_dates': [], 'gaps': [],
+          'start_time': '19:30', 'excluded_dates': [], 'gaps': [if (crowded) ...[
+            for (var day = 1; day <= 25; day++) '2027-01-${day.toString().padLeft(2, '0')} sma: guru',
+            '2027-02-02 smp_7: kode_baru', 'tanpa_tanggal',
+          ]],
           if (phase) 'coverage':<String,dynamic>{'meeting_days':1,'needs_review':true,'schedule_ready':true,
             'grades':[<String,dynamic>{'grade':'smp_7','positions':[<String,dynamic>{'pos':'quran','minutes':30,
               'meetings':1,'assigned_meetings':1,'parts':2,'targets':1,'requires_sharing':true,
               'issues':[<String,dynamic>{'code':'missing_reference','target':'k','title':'Mad'}]}]}]},
           'teachers':[{'name':'Calon','key':'a' * 64}],
-          'sessions': [if (!short) lesson else <String,dynamic>{...row, 'editable':true,
+          'sessions': [if (crowded) ...List.filled(156, lesson) else if (!short) lesson else <String,dynamic>{...row, 'editable':true,
             'slot':'2027-01-01@19:30@k7-8', 'targets':[<String,dynamic>{...target,'piece':'b' * 64}]}]},
         '/kbm/drafts/$id/publish' => {'status': 'published', 'id': id},
         _ => o.data,
@@ -375,6 +379,7 @@ void main() {
   testWidgets('admin enters a named room and normalizes spaces', (tester) async {
     await mount(tester,'admin');
     await tap(tester,find.text('Rencanakan semester'));
+    await tester.scrollUntilVisible(find.textContaining('Daftar ruang'), 150);
     await tap(tester,find.textContaining('Daftar ruang'));
     await tap(tester,find.text('Tambah ruang'));
     await tester.enterText(find.byType(TextFormField).first,' Aula   Utama ');
@@ -426,6 +431,54 @@ void main() {
         if (pin) 'pin':{'slot':'2027-01-01@19:30@k7-8','teacher':'a' * 64}
         else 'move':{'piece':'b' * 64,'date':'2027-01-01'}});
       expect(find.text('22345678-1234-1234-1234-123456789012'), findsOneWidget);
+    });
+  }
+
+  for (final dark in [false, true]) {
+    testWidgets('320px large draft groups gaps and blocks publishing, dark=$dark', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 680));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      scale = 1.6;
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      Future<void> reveal(Finder target) => tester.scrollUntilVisible(target, 180,
+          scrollable: find.byType(Scrollable).first);
+      await mount(tester, 'admin', phase: dark, crowded: true);
+      await tap(tester, find.text('Rencanakan semester'));
+      await reveal(find.text('Pilih jam mulai di atas untuk melanjutkan.'));
+      await reveal(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), id);
+      await tap(tester, find.text('Buka kembali draf'));
+      expect(find.text('156 sesi'), findsOneWidget);
+      expect(find.byType(SelectableText), findsOneWidget);
+      await tap(tester, find.byTooltip('Salin UUID draf'));
+      expect(copied, id);
+      expect(find.text('UUID draf disalin.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await reveal(find.text('27 kendala jadwal'));
+      final jan = find.text('Januari 2027 • 25');
+      expect(find.text('SMA • Guru belum ditentukan'), findsNothing);
+      await tap(tester, jan);
+      expect(find.text('SMA • Guru belum ditentukan'), findsNWidgets(25));
+      expect(find.text('Jumat, 22 Januari'), findsOneWidget);
+      await tap(tester, jan);
+      await tap(tester, find.text('Februari 2027 • 1'));
+      expect(find.text('SMP 7 • kode_baru'), findsOneWidget);
+      await tap(tester, find.text('Lainnya • 1'));
+      expect(find.text('tanpa_tanggal'), findsOneWidget);
+      await reveal(find.text('Penugasan & target'));
+      final list = tester.widget<ListView>(find.byType(ListView));
+      final children = (list.childrenDelegate as SliverChildListDelegate).children;
+      expect(children.whereType<CheckboxListTile>(), isEmpty);
+      expect(children.whereType<FilledButton>(), isEmpty);
+      expect(sent.any((o) => o.path.endsWith('/publish')), isFalse);
+      expect(tester.takeException(), isNull);
     });
   }
 

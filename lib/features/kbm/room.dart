@@ -76,6 +76,7 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (previous != null) Text(displayText('Pesan sebelumnya: $previous')),
         Text(percent == null ? 'Belum dilaporkan' : 'Tersampaikan $percent%'),
+        _kbmProgress('Materi tersampaikan • ${_grade(grade)}', percent, 100),
         if (staff && d['notes'] != null) Text(displayText('Catatan: ${d['notes']}')),
         if (staff && d['handover'] != null) Text(displayText('Pesan berikutnya: ${d['handover']}')),
         if (writable) ExpansionTile(tilePadding: EdgeInsets.zero,
@@ -126,7 +127,29 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
     ];
     final status = 'Presensi: ${presence ?? 'belum tercatat'}';
     if (role == 'siswa') return Column(children: [Text(status), ...children]);
-    return ExpansionTile(key: ValueKey(s['student']), title: Text(name), subtitle: Text(status), children: children);
+    return Card.outlined(key: ValueKey(s['student']), child: ExpansionTile(
+      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+      title: Text(name), subtitle: Text(status), children: children));
+  }
+
+  // Presence is recorded per day, not per position. Never count a missing mark as absent.
+  Iterable<Widget> attendanceByGrade(List<Json> students) sync* {
+    for (final grade in grades) {
+      final roster = students.where((s) => s['grade'] == grade).toList();
+      if (roster.isEmpty) continue;
+      const statuses = {'hadir', 'terlambat', 'izin', 'sakit', 'alpha'};
+      if (roster.any((s) => !s.containsKey('presence') ||
+          s['presence'] != null && !statuses.contains(s['presence']))) {
+        continue;
+      }
+      final recorded = roster.where((s) => s['presence'] != null).length;
+      final label = 'Presensi tercatat • ${_grade(grade)}';
+      yield Card.filled(child: Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('$label • $recorded/${roster.length}', style: Theme.of(context).textTheme.titleSmall),
+          _kbmProgress(label, recorded, roster.length),
+        ])));
+    }
   }
 
   @override
@@ -143,12 +166,15 @@ class _RoomState extends State<_Room> with AutomaticKeepAliveClientMixin {
           'teacher' => 'Tindak lanjut binaan', 'guru' => 'Presensi & nilai',
           'admin' => 'Rekap sesi', _ => 'Progres saya',
         }),
-        if (role == 'guru' && !busy && !writable) const Text('Pencatatan dibuka saat sesi dimulai.'),
+        if (role == 'guru' && !busy) Text(writable
+            ? 'Pencatatan sesi aktif.' : 'Hanya baca • pencatatan sesi tidak tersedia.'),
+        if (staff) ...attendanceByGrade(students),
         if (role == 'admin' && m is Map) Text(
           'Dinilai ${m['assessed']}/${m['possible']} • Cakupan ${m['coverage'] == null ? '—' : '${(m['coverage'] * 100).round()}%'}\n'
           'Rata-rata: ${(m['mastery_mean'] as num?)?.toStringAsFixed(2) ?? '—'} dari 5\n'
           'Menit-kelas paralel (bukan durasi sesi): rencana ${m['planned_grade_minutes']}, '
           'dilaporkan ${m['reported_grade_minutes']}, tersampaikan ${m['delivered_grade_minutes']}'),
+        if (role == 'admin' && m is Map) _kbmProgress('Cakupan penilaian sesi', m['assessed'], m['possible']),
         if (students.isEmpty) const Text('Belum ada data siswa untuk sesi ini.'),
         for (final s in students) student(s),
       ],
@@ -195,12 +221,14 @@ class _DeliveryState extends State<_Delivery> {
   @override
   Widget build(BuildContext context) => Column(children: [
     TextFormField(initialValue: percent?.toString(), keyboardType: TextInputType.number,
-      decoration: const InputDecoration(labelText: 'Tersampaikan (0–100%)'),
+      decoration: const InputDecoration(label: Text('Tersampaikan (0–100%)', maxLines: 3),
+        floatingLabelBehavior: FloatingLabelBehavior.always),
       onChanged: (v) => setState(() => percent = int.tryParse(v))),
     TextFormField(initialValue: notes, maxLength: 2000, maxLines: 3,
       decoration: const InputDecoration(labelText: 'Catatan'), onChanged: (v) => notes = v),
     TextFormField(initialValue: handover, maxLength: 2000, maxLines: 3,
-      decoration: const InputDecoration(labelText: 'Pesan untuk guru berikutnya'), onChanged: (v) => handover = v),
+      decoration: const InputDecoration(label: Text('Pesan untuk guru berikutnya', maxLines: 3),
+        floatingLabelBehavior: FloatingLabelBehavior.always), onChanged: (v) => handover = v),
     FilledButton(onPressed: percent == null || percent! < 0 || percent! > 100 ? null :
         () => widget.submit(percent!, notes, handover), child: const Text('Simpan laporan')),
   ]);

@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../core/display_text.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -16,6 +17,7 @@ import '../auth/application/auth_controller.dart';
 import 'kbm_api.dart';
 
 part 'planning.dart';
+part 'planning_summary.dart';
 part 'academic.dart';
 part 'room.dart';
 part 'duty.dart';
@@ -24,6 +26,7 @@ part 'coverage.dart';
 part 'evidence.dart';
 part 'reports.dart';
 part 'reminders.dart';
+part 'dashboard.dart';
 part 'group_rules.dart';
 
 DateTime get _wib => DateTime.now().toUtc().add(const Duration(hours: 7));
@@ -82,6 +85,8 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
   int month = _wib.year == 2027 ? _wib.month : 1;
   bool shared = false;
   String group = 'Semua';
+  String? selectedDate;
+  bool calendarOpen = false;
   List<Json> sessions = [];
   Json? detail;
   bool planning = false, reporting = false, attendance = false, busy = false;
@@ -231,8 +236,10 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
   }
 
   List<Widget> schedule() {
-    final visible = sessions.where((s) => group == 'Semua' || _grade(s['rombel']) == group).toList();
-    final next = visible.where((s) => (s['date'] as String).compareTo(_today) >= 0).firstOrNull;
+    final scoped = sessions.where((s) => group == 'Semua' || _grade(s['rombel']) == group).toList();
+    final visible = selectedDate == null ? scoped : scoped.where((s) => s['date'] == selectedDate).toList();
+    final today = _today;
+    final next = visible.where((s) => (s['date'] as String).compareTo(today) >= 0).firstOrNull;
     return [
       OutlinedButton.icon(onPressed: busy ? null : () {
         timer?.cancel();
@@ -247,7 +254,7 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
         label: Text(all ? 'Semua jadwal' : owner.kbmRole == 'teacher' ? 'Binaan saya' : 'Sesi saya'),
         selected: shared == all, onSelected: busy ? null : (_) {
           if (shared == all) return;
-          shared = all; group = 'Semua'; load();
+          shared = all; group = 'Semua'; selectedDate = null; load();
         })]),
       if (shared) const Text('Kalender terbit • hanya jadwal, tanpa jurnal atau nilai.'),
       if (owner.kbmRole == 'admin') FilledButton.icon(onPressed: busy ? null : () {
@@ -256,15 +263,25 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
       }, icon: const Icon(Icons.edit_calendar), label: const Text('Rencanakan semester')),
       Row(children: [Expanded(child: DropdownButton<int>(isExpanded: true, value: month,
           items: [for (int i = 1; i <= 12; i++) DropdownMenuItem(value: i, child: Text('${_months[i - 1]} 2027'))],
-          onChanged: busy ? null : (v) { month = v!; load(); })),
+          onChanged: busy ? null : (v) { month = v!; selectedDate = null; load(); })),
         IconButton(tooltip: 'Muat ulang', onPressed: busy ? null : load, icon: const Icon(Icons.refresh)),
       ]),
       Wrap(spacing: 8, children: [for (final label in {'Semua', for (final s in sessions) _grade(s['rombel'])})
-        ChoiceChip(label: Text(label), selected: group == label, onSelected: (_) => setState(() => group = label))]),
-      if (!busy && error == null && visible.isEmpty) const ListTile(leading: Icon(Icons.event_available),
-          title: Text('Belum ada sesi untuk pilihan ini.'), subtitle: Text('Coba bulan atau kelas lain.')),
+        ChoiceChip(label: Text(label), selected: group == label, onSelected: busy ? null : (_) => setState(() {
+          if (group != label) selectedDate = null;
+          group = label;
+        }))]),
+      if (!busy && error == null) _ScheduleDashboard(
+        scoped: scoped, visible: visible, today: today, month: month, shared: shared,
+        selected: selectedDate, expanded: calendarOpen,
+        toggle: () => setState(() => calendarOpen = !calendarOpen),
+        select: (date) => setState(() { selectedDate = date; calendarOpen = false; }),
+      ),
+      if (!busy && error == null && visible.isEmpty) ListTile(leading: const Icon(Icons.event_available),
+          title: const Text('Belum ada sesi untuk pilihan ini.'),
+          subtitle: Text(selectedDate == null ? 'Coba bulan atau kelas lain.' : 'Pilih tanggal lain atau tampilkan semua tanggal.')),
       if (next != null) ...[
-        PkgSectionTitle(next['date'] == _today ? 'Hari ini' : 'Berikutnya bulan ini'),
+        PkgSectionTitle(next['date'] == today ? 'Hari ini' : 'Berikutnya bulan ini'),
         for (final row in visible.where((s) => s['date'] == next['date'])) tile(row, true),
         if (visible.any((s) => s['date'] != next['date'])) const PkgSectionTitle('Tanggal lain'),
       ],
@@ -273,10 +290,16 @@ class _WorkspaceState extends ConsumerState<_Workspace> {
   }
 
   Widget tile(Json row, bool highlight) {
-    final status = row['journal'] != null ? 'Jurnal tersimpan' : row['can_submit'] == true ? 'Isi jurnal' : 'Jurnal belum dibuka';
-    return Card(key: ValueKey(row['id']), color: highlight ? Theme.of(context).colorScheme.secondaryContainer : null,
+    final colors = Theme.of(context).colorScheme;
+    final status = row['journal'] != null ? 'Jurnal tersimpan' : row['can_submit'] == true ? 'Isi jurnal' :
+        row['can_submit'] == false ? 'Jurnal belum dibuka' : null;
+    return Card.outlined(key: ValueKey(row['id']),
+      color: highlight ? colors.secondaryContainer : colors.surfaceContainerLow,
       child: ListTile(onTap: shared || busy ? null : () => open(row),
-        title: Text(_summary(row)), subtitle: Text(shared ? _slot(row) : '${_slot(row)}\n$status'),
+        textColor: highlight ? colors.onSecondaryContainer : colors.onSurface,
+        iconColor: highlight ? colors.onSecondaryContainer : colors.onSurfaceVariant,
+        title: Text(_summary(row)),
+        subtitle: Text(shared || status == null ? _slot(row) : '${_slot(row)}\n$status'),
         trailing: shared ? null : const Icon(Icons.chevron_right)));
   }
 }

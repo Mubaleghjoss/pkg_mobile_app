@@ -212,11 +212,37 @@ class KbmApi {
     }
     return result;
   }
+  bool get canListDrafts => operationsEnabled && owner.kbmRole == 'admin' && !owner.mustChangePassword;
+
+  Future<({List<Json> records, bool more})> savedDrafts(int page) async {
+    const unavailable = KbmError('Daftar draf belum tersedia. Gunakan UUID draf.');
+    if (!canListDrafts || page < 1 || page > 1000000) throw unavailable;
+    final data = await _call('drafts', query: {'page': page});
+    if (data is! Json || data['page'] != page || data['more'] is! bool ||
+        data['records'] is! List || data['records'].length > 10) {
+      throw unavailable;
+    }
+    final records = <Json>[];
+    for (final item in data['records']) {
+      if (item is! Json || !_uuid(item['id']) || !const {1, 2}.contains(item['semester']) ||
+          item['start_time'] is! String || !RegExp(r'^(?:1[89]|2[01]):[0-5]\d$|^22:[0-2]\d$').hasMatch(item['start_time']) ||
+          item['created_at'] is! String || !RegExp(r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$').hasMatch(item['created_at'])) {
+        throw unavailable;
+      }
+      records.add({for (final key in ['id', 'semester', 'start_time', 'created_at']) key: item[key]});
+    }
+    return (records: records, more: data['more'] as bool);
+  }
+
   Future<Json> reopen(String id) async {
     if (!RegExp(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$').hasMatch(id)) {
       throw const KbmError('Masukkan UUID draf yang lengkap.');
     }
-    return await _call('drafts/$id') as Json;
+    final data = await _call('drafts/$id') as Json;
+    if (data['id'] is! String || data['id'].toLowerCase() != id.toLowerCase()) {
+      throw const KbmError('UUID draf tidak sesuai.');
+    }
+    return data;
   }
 
   static bool complete(Json draft) => draft['status'] == 'draft' && draft['publishable'] == true &&
